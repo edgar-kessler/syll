@@ -48,6 +48,7 @@ fn test_handle(initial: Snapshot) -> (AppHandle, mpsc::Receiver<syll_app::state:
         page: Signal::new(Page::Dictate),
         pill_window: Signal::new(None),
         capturing_shortcut: Signal::new(false),
+        registered_shortcut: Signal::new(None),
         shortcut_error: Signal::new(None),
     };
     (handle, rx)

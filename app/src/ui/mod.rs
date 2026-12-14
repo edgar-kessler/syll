@@ -63,10 +63,20 @@ fn format_keycap_label(token: &str) -> String {
     let mac = cfg!(target_os = "macos");
     match token.to_ascii_lowercase().as_str() {
         "cmdorctrl" => if mac { "⌘ Cmd" } else { "Ctrl" }.into(),
+        "leftcmd" | "leftmeta" | "leftsuper" => if mac { "⌘ Left Cmd" } else { "Left Win" }.into(),
+        "rightcmd" | "rightmeta" | "rightsuper" => if mac { "⌘ Right Cmd" } else { "Right Win" }.into(),
         "cmd" | "super" | "meta" | "command" => if mac { "⌘ Cmd" } else { "Win" }.into(),
+        "leftctrl" | "leftcontrol" => if mac { "⌃ Left Ctrl" } else { "Left Ctrl" }.into(),
+        "rightctrl" | "rightcontrol" => if mac { "⌃ Right Ctrl" } else { "Right Ctrl" }.into(),
         "ctrl" | "control" => if mac { "⌃ Ctrl" } else { "Ctrl" }.into(),
+        "leftoption" | "leftalt" => if mac { "⌥ Left Option" } else { "Left Alt" }.into(),
+        "rightoption" | "rightalt" => if mac { "⌥ Right Option" } else { "Right Alt" }.into(),
         "alt" | "option" => if mac { "⌥ Option" } else { "Alt" }.into(),
+        "leftshift" => if mac { "⇧ Left Shift" } else { "Left Shift" }.into(),
+        "rightshift" => if mac { "⇧ Right Shift" } else { "Right Shift" }.into(),
         "shift" => if mac { "⇧ Shift" } else { "Shift" }.into(),
+        "fn" | "globe" => "🌐 Fn".into(),
+        "capslock" => "⇪ Caps Lock".into(),
         "space" => "Space".into(),
         "enter" | "return" => if mac { "↩ Return" } else { "Enter" }.into(),
         "backspace" => if mac { "⌫ Delete" } else { "Backspace" }.into(),
@@ -80,11 +90,53 @@ fn format_keycap_label(token: &str) -> String {
     }
 }
 
+/// Keeps the OS-level `RegisterEventHotKey` / `RegisterHotKey` registration synchronized with
+/// `snap.settings.shortcut` and `snap.capturing_shortcut`. Polled single-modifier shortcuts
+/// (like `RightOption`, `Fn`) are handled directly by the controller hardware watcher.
+fn sync_os_hotkey(app: &AppHandle, snap: &Snapshot, allow_os_hotkey: bool) {
+    if !allow_os_hotkey {
+        return;
+    }
+    let desired: Option<String> = if snap.capturing_shortcut
+        || crate::platform::is_polled_shortcut(&snap.settings.shortcut)
+    {
+        None
+    } else {
+        Some(snap.settings.shortcut.clone())
+    };
+
+    let current = app.registered_shortcut.get();
+    if current == desired {
+        return;
+    }
+    if let Some(old) = current {
+        let _ = os::remove_global_shortcut(&old);
+    }
+    if let Some(next) = desired {
+        let app_cb = app.clone();
+        match os::global_shortcut(&next, move || {
+            app_cb.send(Action::HotkeyTriggered);
+        }) {
+            Ok(()) => {
+                app.registered_shortcut.set(Some(next));
+                app.shortcut_error.set(None);
+            }
+            Err(err) => {
+                app.registered_shortcut.set(None);
+                app.shortcut_error.set(Some(format!("Could not register {next}: {err}")));
+            }
+        }
+    } else {
+        app.registered_shortcut.set(None);
+    }
+}
+
 /// Root view of the Syll main window.
 pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
     app.sync_from_shared();
     let snap = app.snapshot.get();
     pill::sync_overlay_window(&app, &snap, allow_overlay_window);
+    sync_os_hotkey(&app, &snap, allow_overlay_window);
 
     let t = theme();
     let current_page = app.page.get();
@@ -183,7 +235,9 @@ fn header_bar(
             .test_id(tid)
             .on_click(move |_| {
                 if page != Page::Settings {
-                    if app_c.capturing_shortcut.get() {
+                    if app_c.capturing_shortcut.get()
+                        || app_c.snapshot.with(|s| s.capturing_shortcut)
+                    {
                         settings::cancel_shortcut_capture(&app_c);
                     }
                     if app_c.snapshot.with(|s| s.mic_testing) {

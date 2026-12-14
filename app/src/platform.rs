@@ -511,8 +511,208 @@ pub fn play_cue(cue: Cue, enabled: bool) {
     });
 }
 
-/// Returns `true` if the keys belonging to `accelerator` (e.g. `"Alt+Space"`, `"Cmd+Shift+D"`,
-/// `"F9"`) are currently physically held down. Used for Hold-to-talk recording style.
+/// Returns `true` when `accelerator` is a single modifier/special key (like `"RightOption"`,
+/// `"RightCmd"`, `"Fn"`, `"CapsLock"`) or uses side-specific modifiers that OS `RegisterHotKey`
+/// / `RegisterEventHotKey` does not support and is therefore watched directly via hardware state.
+pub fn is_polled_shortcut(accelerator: &str) -> bool {
+    let parts: Vec<String> = accelerator
+        .split('+')
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return false;
+    }
+    if parts.len() == 1 {
+        return is_modifier_or_special_token(&parts[0]);
+    }
+    parts.iter().any(|p| {
+        matches!(
+            p.as_str(),
+            "leftoption"
+                | "rightoption"
+                | "leftalt"
+                | "rightalt"
+                | "leftcmd"
+                | "rightcmd"
+                | "leftctrl"
+                | "rightctrl"
+                | "leftshift"
+                | "rightshift"
+                | "fn"
+                | "globe"
+                | "capslock"
+        )
+    })
+}
+
+pub fn is_modifier_or_special_token(tok: &str) -> bool {
+    matches!(
+        tok.to_ascii_lowercase().as_str(),
+        "leftoption"
+            | "rightoption"
+            | "leftalt"
+            | "rightalt"
+            | "option"
+            | "alt"
+            | "leftcmd"
+            | "rightcmd"
+            | "cmd"
+            | "super"
+            | "meta"
+            | "leftctrl"
+            | "rightctrl"
+            | "ctrl"
+            | "control"
+            | "leftshift"
+            | "rightshift"
+            | "shift"
+            | "fn"
+            | "globe"
+            | "capslock"
+    )
+}
+
+/// Returns the list of physical keys currently held down on the keyboard, distinguishing left and
+/// right modifiers (`RightOption`, `LeftOption`, `RightCmd`, `Fn`, `CapsLock`, letters, F-keys).
+pub fn pressed_physical_keys() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+        }
+        const COMBINED_SESSION: i32 = 1;
+        const TABLE: &[(u16, &str)] = &[
+            // Side-specific modifiers & special keys first (matching Vorto ordering)
+            (59, "LeftCtrl"),
+            (62, "RightCtrl"),
+            (58, "LeftOption"),
+            (61, "RightOption"),
+            (56, "LeftShift"),
+            (60, "RightShift"),
+            (55, "LeftCmd"),
+            (54, "RightCmd"),
+            (63, "Fn"),
+            (57, "CapsLock"),
+            (53, "Escape"),
+            // Navigation & whitespace
+            (49, "Space"),
+            (36, "Enter"),
+            (48, "Tab"),
+            (51, "Backspace"),
+            (117, "Delete"),
+            (115, "Home"),
+            (119, "End"),
+            (116, "PageUp"),
+            (121, "PageDown"),
+            (123, "Left"),
+            (124, "Right"),
+            (125, "Down"),
+            (126, "Up"),
+            // Function keys
+            (122, "F1"),
+            (120, "F2"),
+            (99, "F3"),
+            (118, "F4"),
+            (96, "F5"),
+            (97, "F6"),
+            (98, "F7"),
+            (100, "F8"),
+            (101, "F9"),
+            (109, "F10"),
+            (103, "F11"),
+            (111, "F12"),
+            (105, "F13"),
+            (107, "F14"),
+            (113, "F15"),
+            (106, "F16"),
+            (64, "F17"),
+            (79, "F18"),
+            (80, "F19"),
+            (90, "F20"),
+            // Letters & digits
+            (0, "A"), (11, "B"), (8, "C"), (2, "D"), (14, "E"), (3, "F"), (5, "G"),
+            (4, "H"), (34, "I"), (38, "J"), (40, "K"), (37, "L"), (46, "M"), (45, "N"),
+            (31, "O"), (35, "P"), (12, "Q"), (15, "R"), (1, "S"), (17, "T"), (32, "U"),
+            (9, "V"), (13, "W"), (7, "X"), (16, "Y"), (6, "Z"),
+            (29, "0"), (18, "1"), (19, "2"), (20, "3"), (21, "4"),
+            (23, "5"), (22, "6"), (26, "7"), (28, "8"), (25, "9"),
+        ];
+        let mut out = Vec::new();
+        for &(kc, name) in TABLE {
+            if unsafe { CGEventSourceKeyState(COMBINED_SESSION, kc) } {
+                out.push(name.to_string());
+            }
+        }
+        out
+    }
+
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        let down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+        const TABLE: &[(i32, &str)] = &[
+            (0xA2, "LeftCtrl"),
+            (0xA3, "RightCtrl"),
+            (0xA4, "LeftAlt"),
+            (0xA5, "RightAlt"),
+            (0xA0, "LeftShift"),
+            (0xA1, "RightShift"),
+            (0x5B, "LeftCmd"),
+            (0x5C, "RightCmd"),
+            (0x14, "CapsLock"),
+            (0x1B, "Escape"),
+            (0x20, "Space"),
+            (0x0D, "Enter"),
+            (0x09, "Tab"),
+            (0x08, "Backspace"),
+            (0x2E, "Delete"),
+            (0x24, "Home"),
+            (0x23, "End"),
+            (0x21, "PageUp"),
+            (0x22, "PageDown"),
+            (0x25, "Left"),
+            (0x26, "Up"),
+            (0x27, "Right"),
+            (0x28, "Down"),
+        ];
+        let mut out = Vec::new();
+        for &(vk, name) in TABLE {
+            if down(vk) {
+                out.push(name.to_string());
+            }
+        }
+        for n in 1..=24 {
+            if down(0x6F + n) {
+                out.push(format!("F{n}"));
+            }
+        }
+        for b in b'A'..=b'Z' {
+            if down(b as i32) {
+                out.push((b as char).to_string());
+            }
+        }
+        for b in b'0'..=b'9' {
+            if down(b as i32) {
+                out.push((b as char).to_string());
+            }
+        }
+        // Windows AltGr fires LeftCtrl + RightAlt together; keep RightAlt only.
+        if out.iter().any(|k| k == "RightAlt") {
+            out.retain(|k| k != "LeftCtrl");
+        }
+        out
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Vec::new()
+    }
+}
+
+/// Returns `true` if the keys belonging to `accelerator` (e.g. `"RightOption"`, `"Alt+Space"`,
+/// `"Cmd+Shift+D"`, `"F9"`) are currently physically held down.
 pub fn shortcut_keys_held(accelerator: &str) -> bool {
     let parts: Vec<&str> = accelerator
         .split('+')
@@ -533,10 +733,20 @@ pub fn shortcut_keys_held(accelerator: &str) -> bool {
         let down = |kc: u16| unsafe { CGEventSourceKeyState(COMBINED_SESSION, kc) };
 
         parts.iter().all(|part| match part.to_ascii_lowercase().as_str() {
+            "leftcmd" | "leftmeta" | "leftsuper" => down(55),
+            "rightcmd" | "rightmeta" | "rightsuper" => down(54),
             "cmd" | "super" | "meta" | "cmdorctrl" | "command" => down(55) || down(54),
+            "leftctrl" | "leftcontrol" => down(59),
+            "rightctrl" | "rightcontrol" => down(62),
             "ctrl" | "control" => down(59) || down(62),
+            "leftoption" | "leftalt" => down(58),
+            "rightoption" | "rightalt" => down(61),
             "alt" | "option" => down(58) || down(61),
+            "leftshift" => down(56),
+            "rightshift" => down(60),
             "shift" => down(56) || down(60),
+            "fn" | "globe" => down(63),
+            "capslock" => down(57),
             other => mac_keycode(other).is_some_and(down),
         })
     }
@@ -547,10 +757,19 @@ pub fn shortcut_keys_held(accelerator: &str) -> bool {
         let down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
 
         parts.iter().all(|part| match part.to_ascii_lowercase().as_str() {
+            "leftcmd" | "leftmeta" | "leftsuper" => down(0x5B),
+            "rightcmd" | "rightmeta" | "rightsuper" => down(0x5C),
             "cmd" | "super" | "meta" => down(0x5B) || down(0x5C),
+            "leftctrl" | "leftcontrol" => down(0xA2),
+            "rightctrl" | "rightcontrol" => down(0xA3),
             "ctrl" | "control" | "cmdorctrl" => down(0x11) || down(0xA2) || down(0xA3),
+            "leftoption" | "leftalt" => down(0xA4),
+            "rightoption" | "rightalt" => down(0xA5),
             "alt" | "option" => down(0x12) || down(0xA4) || down(0xA5),
+            "leftshift" => down(0xA0),
+            "rightshift" => down(0xA1),
             "shift" => down(0x10) || down(0xA0) || down(0xA1),
+            "capslock" => down(0x14),
             other => win_vk(other).is_some_and(down),
         })
     }

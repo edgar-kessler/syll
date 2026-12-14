@@ -57,7 +57,7 @@ fn main() {
 
     let allow_overlay = !is_headless;
 
-    App::new(move |_cx| ui::root_view(h_view.clone(), allow_overlay))
+    let mut app_builder = App::new(move |_cx| ui::root_view(h_view.clone(), allow_overlay))
         .title("Syll")
         .app_id(syll::data::APP_ID)
         .size(980.0, 680.0)
@@ -80,11 +80,16 @@ fn main() {
             } else {
                 os::show_window();
             }
-        })
-        .global_shortcut(&initial_shortcut, move || {
+        });
+
+    if !syll_app::platform::is_polled_shortcut(&initial_shortcut) {
+        handle.registered_shortcut.set(Some(initial_shortcut.clone()));
+        app_builder = app_builder.global_shortcut(&initial_shortcut, move || {
             h_shortcut.send(Action::HotkeyTriggered);
-        })
-        .run();
+        });
+    }
+
+    app_builder.run();
 }
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {

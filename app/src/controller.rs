@@ -122,6 +122,8 @@ pub fn spawn(headless_demo: bool) -> ControllerHandles {
         None,
         false,
         false,
+        false,
+        Vec::new(),
         String::new(),
         String::new(),
         String::new(),
@@ -164,6 +166,11 @@ struct Controller {
     audio_level: Arc<AtomicU32>,
     recording: Option<ActiveRecording>,
     mic_test: Option<Recorder>,
+    capturing_shortcut: bool,
+    capture_combo: Vec<String>,
+    capture_had_key: bool,
+    capture_wait_release: bool,
+    polled_hotkey_down: bool,
     pending_final: Option<(TargetApp, f32, String, Vec<PathBuf>)>,
     ai_rx: Option<Receiver<AiResult>>,
     local_scan_rx: Option<Receiver<Vec<(String, String)>>>,
@@ -193,6 +200,11 @@ impl Controller {
             audio_level,
             recording: None,
             mic_test: None,
+            capturing_shortcut: false,
+            capture_combo: Vec::new(),
+            capture_had_key: false,
+            capture_wait_release: false,
+            polled_hotkey_down: false,
             pending_final: None,
             ai_rx: None,
             local_scan_rx: None,
@@ -291,9 +303,14 @@ impl Controller {
     fn run(&mut self, rx: Receiver<Action>) {
         self.publish();
         loop {
-            let wait = if self.recording.is_some() || self.demo.is_some() || self.mic_test.is_some()
+            let wait = if self.capturing_shortcut {
+                Duration::from_millis(16)
+            } else if self.recording.is_some()
+                || self.demo.is_some()
+                || self.mic_test.is_some()
+                || platform::is_polled_shortcut(&self.store.settings.shortcut)
             {
-                Duration::from_millis(24)
+                Duration::from_millis(20)
             } else {
                 Duration::from_millis(80)
             };
@@ -409,7 +426,22 @@ impl Controller {
             Action::SetShortcut(shortcut) => {
                 self.store.settings.shortcut = shortcut;
                 self.store.settings.validate();
+                self.polled_hotkey_down = false;
                 let _ = self.store.save();
+            }
+            Action::StartShortcutCapture => {
+                self.capturing_shortcut = true;
+                self.capture_combo.clear();
+                self.capture_had_key = false;
+                // Wait for any already-held key to clear before capturing the new shortcut.
+                self.capture_wait_release = !platform::pressed_physical_keys().is_empty();
+                self.notice = None;
+            }
+            Action::StopShortcutCapture => {
+                self.capturing_shortcut = false;
+                self.capture_combo.clear();
+                self.capture_had_key = false;
+                self.capture_wait_release = false;
             }
             Action::RefreshMicrophones => {
                 self.microphones = audio::devices();
@@ -544,6 +576,73 @@ impl Controller {
 
     fn tick(&mut self) {
         let mut dirty = false;
+
+        // 0. Hardware-level shortcut capture (supports single modifiers like Right Option,
+        //    Right Cmd, Fn, Caps Lock, F-keys, AND multi-key combinations).
+        if self.capturing_shortcut {
+            let down = platform::pressed_physical_keys();
+            if self.capture_wait_release {
+                if down.is_empty() {
+                    self.capture_wait_release = false;
+                }
+            } else if down.iter().any(|k| k == "Escape") && self.capture_combo.is_empty() {
+                self.capturing_shortcut = false;
+                self.capture_combo.clear();
+                self.capture_had_key = false;
+                dirty = true;
+            } else if !down.is_empty() {
+                for key in &down {
+                    if key == "Escape" {
+                        continue;
+                    }
+                    if !self.capture_combo.contains(key) && self.capture_combo.len() < 4 {
+                        self.capture_combo.push(key.clone());
+                        self.capture_had_key = true;
+                        dirty = true;
+                    }
+                }
+            } else if self.capture_had_key {
+                // All keys released -> finalize captured shortcut!
+                if let Some(accel) = finalize_captured_combo(&self.capture_combo) {
+                    self.store.settings.shortcut = accel;
+                    self.store.settings.validate();
+                    let _ = self.store.save();
+                    self.polled_hotkey_down = false;
+                    self.notice = None;
+                } else {
+                    self.notice = Some(
+                        "Pick a modifier (e.g. Right Option, Fn), a Function key (F1–F20), or a key combination."
+                            .into(),
+                    );
+                }
+                self.capturing_shortcut = false;
+                self.capture_combo.clear();
+                self.capture_had_key = false;
+                dirty = true;
+            }
+        } else if platform::is_polled_shortcut(&self.store.settings.shortcut) {
+            // Global hardware watcher for single-modifier / side-specific shortcuts (e.g. RightOption).
+            let held = platform::shortcut_keys_held(&self.store.settings.shortcut);
+            if held && !self.polled_hotkey_down {
+                self.polled_hotkey_down = true;
+                if self.recording.is_some() {
+                    self.stop_recording();
+                } else {
+                    self.start_recording(true);
+                }
+                dirty = true;
+            } else if !held && self.polled_hotkey_down {
+                self.polled_hotkey_down = false;
+                if !self.store.settings.toggle {
+                    if let Some(rec) = &self.recording {
+                        if rec.started_via_hotkey && rec.started.elapsed() >= Duration::from_millis(200) {
+                            self.stop_recording();
+                            dirty = true;
+                        }
+                    }
+                }
+            }
+        }
 
         // 1. Poll local provider scan.
         if let Some(rx) = &self.local_scan_rx {
@@ -1197,6 +1296,8 @@ impl Controller {
             self.downloading_model.clone(),
             self.recording.is_some(),
             self.mic_test.is_some(),
+            self.capturing_shortcut,
+            self.capture_combo.clone(),
             self.last_transcript.clone(),
             self.last_raw.clone(),
             self.last_app.clone(),
@@ -1221,6 +1322,8 @@ fn build_snapshot(
     downloading_model: Option<String>,
     recording: bool,
     mic_testing: bool,
+    capturing_shortcut: bool,
+    capture_preview: Vec<String>,
     last_transcript: String,
     last_raw: String,
     last_app: String,
@@ -1255,6 +1358,8 @@ fn build_snapshot(
         downloading_model,
         recording,
         mic_testing,
+        capturing_shortcut,
+        capture_preview,
         last_transcript,
         last_raw,
         last_app,
@@ -1311,5 +1416,56 @@ fn write_temp_wav(samples: &[f32]) -> Result<PathBuf> {
 fn cleanup_files(paths: Vec<PathBuf>) {
     for p in paths {
         let _ = fs::remove_file(p);
+    }
+}
+
+/// Converts a captured sequence of physical keys (e.g. `["RightOption"]` or
+/// `["LeftOption", "Space"]`) into a canonical Syll shortcut string.
+/// - Single modifier / special key (e.g. `RightOption`, `Fn`, `CapsLock`, `F9`) -> kept as-is!
+/// - Modifier(s) + main key -> canonicalized so standard combos use `Alt`/`Ctrl`/`Shift`/`Cmd`
+///   unless `Fn`/`CapsLock` is involved.
+/// - Bare single letter/digit without modifiers -> rejected (`None`) so typing isn't hijacked.
+fn finalize_captured_combo(keys: &[String]) -> Option<String> {
+    if keys.is_empty() {
+        return None;
+    }
+    if keys.len() == 1 {
+        let k = &keys[0];
+        let is_fn_key = k.starts_with('F')
+            && k.len() >= 2
+            && k[1..].chars().all(|c| c.is_ascii_digit());
+        if platform::is_modifier_or_special_token(k) || is_fn_key {
+            return Some(k.clone());
+        }
+        return None;
+    }
+
+    let mut mods: Vec<String> = Vec::new();
+    let mut mains: Vec<String> = Vec::new();
+    for k in keys {
+        if platform::is_modifier_or_special_token(k) {
+            let norm = match k.as_str() {
+                "LeftCtrl" | "RightCtrl" => "Ctrl",
+                "LeftOption" | "RightOption" | "LeftAlt" | "RightAlt" => "Alt",
+                "LeftShift" | "RightShift" => "Shift",
+                "LeftCmd" | "RightCmd" => "Cmd",
+                other => other,
+            };
+            if !mods.iter().any(|m| m == norm) {
+                mods.push(norm.to_string());
+            }
+        } else {
+            mains.push(k.clone());
+        }
+    }
+
+    if mains.len() == 1 && !mods.is_empty() {
+        mods.push(mains.remove(0));
+        Some(mods.join("+"))
+    } else if mains.is_empty() && !keys.is_empty() {
+        // Multi-modifier combo (e.g. RightOption+RightCmd) -> keep exact side-specific tokens!
+        Some(keys.join("+"))
+    } else {
+        None
     }
 }

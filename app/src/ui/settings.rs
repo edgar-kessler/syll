@@ -25,26 +25,26 @@ const IDLE_CHOICES: &[(u64, &str)] = &[
     (30, "30 min"),
 ];
 
-/// Begins live keyboard shortcut capture: temporarily unregisters the existing global hotkey so
-/// pressing it won't fire dictation while the user chooses a new one.
+/// Begins live keyboard shortcut capture (both hardware-level single-modifier polling for
+/// Right Option, Left Option, Right Cmd, Fn, Caps Lock, AND Velt KeyEvent fallback).
 pub fn start_shortcut_capture(app: &AppHandle) {
-    let current = app.snapshot.with(|s| s.settings.shortcut.clone());
-    let _ = os::remove_global_shortcut(&current);
     app.shortcut_error.set(None);
     app.capturing_shortcut.set(true);
+    app.send(Action::StartShortcutCapture);
 }
 
-/// Cancels live keyboard shortcut capture and re-registers the saved global shortcut.
+/// Cancels live keyboard shortcut capture and restores the saved global shortcut.
 pub fn cancel_shortcut_capture(app: &AppHandle) {
     app.capturing_shortcut.set(false);
-    let current = app.snapshot.with(|s| s.settings.shortcut.clone());
-    register_hotkey(app, &current);
+    app.send(Action::StopShortcutCapture);
 }
 
-/// Consumes key presses while `app.capturing_shortcut` is active.
-/// Returns `true` when the key event was handled by shortcut capture.
+/// Consumes key presses while capturing so normal window actions / typing don't fire; actual
+/// physical key recording (including Right Option / Left Option / Fn / combos) is handled at
+/// hardware level in the controller, with KeyEvent acting as an instant fallback on Linux/tests.
 pub fn handle_shortcut_capture_key(app: &AppHandle, ev: &KeyEvent) -> bool {
-    if !app.capturing_shortcut.get() {
+    let capturing = app.capturing_shortcut.get() || app.snapshot.with(|s| s.capturing_shortcut);
+    if !capturing {
         return false;
     }
     if ev.repeat {
@@ -58,42 +58,17 @@ pub fn handle_shortcut_capture_key(app: &AppHandle, ev: &KeyEvent) -> bool {
         return true;
     }
 
-    let Some(accel) = key_event_to_accelerator(ev) else {
-        app.shortcut_error.set(Some(
-            "Press a modifier + key (e.g. Option+Space, Cmd+Shift+D) or a Function key (F1–F24)."
-                .into(),
-        ));
-        return true;
-    };
-
-    let prev = app.snapshot.with(|s| s.settings.shortcut.clone());
-    match register_hotkey_result(app, &accel) {
-        Ok(()) => {
+    // On Linux where hardware polling isn't active, commit immediately from KeyEvent.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(accel) = key_event_to_accelerator(ev) {
             app.shortcut_error.set(None);
             app.capturing_shortcut.set(false);
+            app.send(Action::StopShortcutCapture);
             app.send(Action::SetShortcut(accel));
-        }
-        Err(err) => {
-            // Restore the previous working shortcut so dictation keeps working.
-            register_hotkey(app, &prev);
-            app.shortcut_error.set(Some(format!(
-                "Could not register {accel}: {err}"
-            )));
-            app.capturing_shortcut.set(false);
         }
     }
     true
-}
-
-fn register_hotkey(app: &AppHandle, accel: &str) {
-    let _ = register_hotkey_result(app, accel);
-}
-
-fn register_hotkey_result(app: &AppHandle, accel: &str) -> Result<(), String> {
-    let app_cb = app.clone();
-    os::global_shortcut(accel, move || {
-        app_cb.send(Action::HotkeyTriggered);
-    })
 }
 
 /// Converts a Velt `KeyEvent` into a canonical global-hotkey accelerator string
@@ -193,7 +168,7 @@ fn normalize_char_key(raw: &str) -> Option<String> {
 pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let t = theme();
     let s = &snap.settings;
-    let capturing = app.capturing_shortcut.get();
+    let capturing = snap.capturing_shortcut || app.capturing_shortcut.get();
     let sc_error = app.shortcut_error.get();
 
     // Recording style segmented: 0 = Hold, 1 = Toggle
@@ -283,6 +258,26 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
 
     // Vorto-style interactive shortcut recorder control
     let shortcut_control: Element = if capturing {
+        let preview_label = if snap.capture_preview.is_empty() {
+            row()
+                .gap(8.0)
+                .items_center()
+                .child(
+                    div()
+                        .size(7.0, 7.0)
+                        .rounded_full()
+                        .bg(Color::rgb(0.957, 0.247, 0.369))
+                        .pulse(),
+                )
+                .child(
+                    text("Press any key (e.g. Right Option)…")
+                        .font_size(12.5)
+                        .weight(500)
+                        .color(t.foreground),
+                )
+        } else {
+            shortcut_keycaps(&snap.capture_preview.join("+"))
+        };
         row()
             .gap(8.0)
             .items_center()
@@ -296,19 +291,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                     .border(1.2, Color::rgba(0.957, 0.247, 0.369, 0.78))
                     .items_center()
                     .test_id("shortcut-capture-pill")
-                    .child(
-                        div()
-                            .size(7.0, 7.0)
-                            .rounded_full()
-                            .bg(Color::rgb(0.957, 0.247, 0.369))
-                            .pulse(),
-                    )
-                    .child(
-                        text("Press keys… (Esc to cancel)")
-                            .font_size(12.5)
-                            .weight(500)
-                            .color(t.foreground),
-                    ),
+                    .child(preview_label),
             )
             .child(
                 button_ghost("Cancel")
@@ -336,9 +319,9 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let shortcut_desc = if let Some(err) = sc_error {
         err
     } else if capturing {
-        "Press any modifier + key (e.g. Option+Space, Cmd+Shift+D) or F1–F24.".into()
+        "Press Right Option, Left Option, Right Cmd, Fn, F1–F20, or any combo — release to save.".into()
     } else {
-        "Trigger dictation from any application. Click Change to record your own key.".into()
+        "Trigger dictation from any app. Supports Right Option, Fn, F-keys, or any combo.".into()
     };
 
     // Live microphone test meter bar (animated at 60 FPS while Testing)

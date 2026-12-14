@@ -30,6 +30,7 @@ pub fn init_handle(demo_mode: bool, initial_page: Page) -> AppHandle {
         page: Signal::new(initial_page),
         pill_window: Signal::new(None),
         capturing_shortcut: Signal::new(false),
+        registered_shortcut: Signal::new(None),
         shortcut_error: Signal::new(None),
     }
 }

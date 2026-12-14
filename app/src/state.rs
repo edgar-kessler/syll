@@ -87,6 +87,8 @@ pub struct Snapshot {
     pub downloading_model: Option<String>,
     pub recording: bool,
     pub mic_testing: bool,
+    pub capturing_shortcut: bool,
+    pub capture_preview: Vec<String>,
     pub last_transcript: String,
     pub last_raw: String,
     pub last_app: String,
@@ -123,6 +125,8 @@ impl Default for Snapshot {
             downloading_model: None,
             recording: false,
             mic_testing: false,
+            capturing_shortcut: false,
+            capture_preview: Vec::new(),
             last_transcript: String::new(),
             last_raw: String::new(),
             last_app: String::new(),
@@ -162,6 +166,8 @@ pub enum Action {
     /// Settings mutations.
     UpdateSettings(Box<Settings>),
     SetShortcut(String),
+    StartShortcutCapture,
+    StopShortcutCapture,
     RefreshMicrophones,
     /// Dictionary / Vocabulary.
     AddWord(String),
@@ -196,6 +202,7 @@ pub struct AppHandle {
     pub page: Signal<Page>,
     pub pill_window: Signal<Option<WindowHandle>>,
     pub capturing_shortcut: Signal<bool>,
+    pub registered_shortcut: Signal<Option<String>>,
     pub shortcut_error: Signal<Option<String>>,
 }
 
@@ -211,6 +218,10 @@ impl AppHandle {
     /// Synchronizes the latest snapshot published by the controller thread into the Velt Signal.
     pub fn sync_from_shared(&self) {
         if let Ok(latest) = self.shared.lock() {
+            let prev_capturing = self.snapshot.with(|s| s.capturing_shortcut);
+            if prev_capturing && !latest.capturing_shortcut {
+                self.capturing_shortcut.set(false);
+            }
             self.snapshot.set(latest.clone());
         }
     }
