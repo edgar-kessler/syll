@@ -1,6 +1,7 @@
 //! Reactive UI state and controller command bridge.
 //! All signals live on the Velt UI thread; the controller thread publishes snapshots via an
 //! `Arc<Mutex<Snapshot>>` and calls `velt::prelude::wake_ui()` whenever state changes.
+use crate::updater::UpdateState;
 use std::sync::{
     atomic::{AtomicU32, Ordering},
     mpsc::Sender,
@@ -47,8 +48,10 @@ pub enum PillMode {
 #[derive(Clone, Debug)]
 pub struct PillState {
     pub mode: PillMode,
-    /// Status text (e.g. target app name, "Copied", error reason).
+    /// Status text (e.g. target app name, "Inserted", error reason).
     pub label: String,
+    /// Secondary, muted status text (e.g. the app the text went to, the AI preset in use).
+    pub detail: String,
     /// Live streaming transcript shown inside the pill while speaking.
     pub live: String,
     /// Whether the pill is driven by the interactive live demo preview.
@@ -62,6 +65,7 @@ impl Default for PillState {
         Self {
             mode: PillMode::Hidden,
             label: String::new(),
+            detail: String::new(),
             live: String::new(),
             demo: false,
             elapsed_secs: 0,
@@ -103,6 +107,7 @@ pub struct Snapshot {
     pub warning: Option<String>,
     pub notice: Option<String>,
     pub detected_local_providers: Vec<(String, String)>,
+    pub update: UpdateState,
 }
 
 impl Default for Snapshot {
@@ -141,6 +146,7 @@ impl Default for Snapshot {
             warning: None,
             notice: None,
             detected_local_providers: Vec::new(),
+            update: UpdateState::default(),
         }
     }
 }
@@ -188,6 +194,10 @@ pub enum Action {
     FinishOnboarding,
     /// Dismiss top banner.
     ClearWarning,
+    /// App auto-updater (GitHub Releases).
+    CheckForUpdates,
+    DownloadUpdate,
+    InstallUpdate,
     /// Clean shutdown.
     Quit,
 }

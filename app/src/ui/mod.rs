@@ -15,26 +15,19 @@ use crate::{
 use syll::supervisor::Phase;
 use velt::prelude::*;
 
-/// Syll's vector brand mark: five crisp rounded acoustic bars forming a balanced syllable wave.
+/// The Syll "twin pills" mark – two slanted capsules, like two lines of text sliding in.
+const MARK_SVG: &str = include_str!("../../../assets/brand/mark-square.svg");
+/// The full app tile (dark squircle with the white mark), as on the Dock / taskbar.
+const APP_TILE_SVG: &str = include_str!("../../../assets/brand/icon.svg");
+
+/// The twin-pills mark in the theme's text colour (header, compact spots).
 pub fn brand_mark(size: f32) -> Element {
-    let t = theme();
-    let fg = t.foreground;
-    let accent = Color::rgb(0.957, 0.247, 0.369); // #F43F5E crimson accent
-    canvas(move |c| {
-        let bars = [0.36f32, 0.68, 1.0, 0.68, 0.36];
-        let count = bars.len() as f32;
-        let bar_w = (c.width() * 0.125).max(1.8);
-        let gap = (c.width() - count * bar_w) / (count + 1.0);
-        let cy = c.height() * 0.5;
-        for (i, &ratio) in bars.iter().enumerate() {
-            let h = (c.height() * 0.82 * ratio).max(bar_w);
-            let x = gap + i as f32 * (bar_w + gap);
-            let y = cy - h * 0.5;
-            let color = if i == 2 { accent } else { fg };
-            c.fill(Rect::new(x, y, bar_w, h), bar_w * 0.5, color);
-        }
-    })
-    .size(size, size)
+    svg(MARK_SVG).size(size, size).tint(theme().foreground)
+}
+
+/// The app tile – same picture as the app icon (welcome screen, about).
+pub fn brand_tile(size: f32) -> Element {
+    svg(APP_TILE_SVG).size(size, size)
 }
 
 /// Renders a shortcut string like `"Alt+Space"` or `"Cmd+Shift+D"` as tactile keycap badges,
@@ -280,6 +273,8 @@ fn header_bar(
         .child(div().size(6.5, 6.5).rounded_full().bg(dot_color))
         .child(text(status_label).font_size(11.5).weight(500).color(t.muted_foreground));
 
+    let update_chip = update_chip(app, snap);
+
     let bar_h = if cfg!(target_os = "macos") { 48.0 } else { 44.0 };
 
     row()
@@ -306,8 +301,77 @@ fn header_bar(
         )
         .child(nav_row)
         .child(spacer())
+        .when(update_chip.is_some(), |r| r.child(update_chip.unwrap_or_else(div)))
         .child(status_chip)
         .child(theme_toggle().test_id("theme-toggle"))
+}
+
+/// "Update ready" chip in the header once a new version has been downloaded – one click
+/// restarts into it. Shows download progress while a new version is being fetched.
+fn update_chip(app: &AppHandle, snap: &Snapshot) -> Option<Element> {
+    use crate::updater::UpdateStatus;
+    let t = theme();
+    let crimson = Color::rgb(0.957, 0.247, 0.369);
+    match snap.update.status {
+        UpdateStatus::Ready => {
+            let app_c = app.clone();
+            Some(
+                row()
+                    .px(10.0)
+                    .py(4.0)
+                    .gap(6.0)
+                    .rounded_full()
+                    .bg(crimson.with_alpha(0.12))
+                    .hover(move |v| v.bg(crimson.with_alpha(0.2)))
+                    .cursor(Cursor::Pointer)
+                    .items_center()
+                    .test_id("header-update-ready")
+                    .on_click(move |_| app_c.send(Action::InstallUpdate))
+                    .child(icon(lucide::download()).icon_size(12.0).color(crimson))
+                    .child(
+                        text(format!("Restart to update · v{}", snap.update.version))
+                            .font_size(11.5)
+                            .weight(600)
+                            .color(crimson),
+                    )
+                    .enter(Enter::FADE),
+            )
+        }
+        UpdateStatus::Downloading if snap.update.progress >= 0.0 => Some(
+            row()
+                .px(9.0)
+                .py(4.0)
+                .gap(6.0)
+                .rounded_full()
+                .bg(t.secondary)
+                .items_center()
+                .child(icon(lucide::download()).icon_size(12.0).color(t.muted_foreground))
+                .child(
+                    text(format!(
+                        "Updating {}%",
+                        (snap.update.progress * 100.0).round() as u32
+                    ))
+                    .font_size(11.5)
+                    .weight(500)
+                    .tabular()
+                    .color(t.muted_foreground),
+                ),
+        ),
+        UpdateStatus::Installing => Some(
+            row()
+                .px(9.0)
+                .py(4.0)
+                .rounded_full()
+                .bg(t.secondary)
+                .child(
+                    text("Restarting…")
+                        .font_size(11.5)
+                        .weight(500)
+                        .color(t.muted_foreground),
+                ),
+        ),
+        _ => None,
+    }
 }
 
 fn warning_banner(app: &AppHandle, snap: &Snapshot) -> Option<Element> {
@@ -326,6 +390,16 @@ fn warning_banner(app: &AppHandle, snap: &Snapshot) -> Option<Element> {
             .items_center()
             .child(icon(Icon::Info).icon_size(15.0).color(t.muted_foreground))
             .child(text(msg.clone()).font_size(12.5).color(t.foreground).grow(1.0))
+            .when(cfg!(target_os = "macos") && msg.contains("Accessibility"), |r| {
+                r.child(
+                    button_secondary("Open Settings")
+                        .px(10.0)
+                        .py(4.0)
+                        .font_size(12.0)
+                        .test_id("btn-open-accessibility")
+                        .on_click(|_| crate::platform::open_paste_permission_settings()),
+                )
+            })
             .child(
                 button_ghost("Dismiss")
                     .px(10.0)

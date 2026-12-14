@@ -3,6 +3,7 @@
 use crate::{
     state::{Action, AppHandle, Snapshot},
     ui::{setting_row, shortcut_keycaps},
+    updater::{CURRENT_VERSION, UpdateStatus},
 };
 use std::sync::atomic::Ordering;
 use velt::prelude::*;
@@ -233,6 +234,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let sounds_sig = synced_bool(s.sounds);
     let history_sig = synced_bool(s.history);
     let learn_sig = synced_bool(s.learn);
+    let auto_update_sig = synced_bool(s.auto_update);
     let autostart_sig = synced_bool(os::autostart_enabled());
 
     let app_sc_start = app.clone();
@@ -253,6 +255,8 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let app_sounds = app.clone();
     let app_hist = app.clone();
     let app_learn = app.clone();
+    let app_auto_upd = app.clone();
+    let app_upd_btn = app.clone();
     let app_auto = app.clone();
     let data_dir = snap.data_root.clone();
 
@@ -578,6 +582,63 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                 }),
         ));
 
+    let update_status_text = match snap.update.status {
+        UpdateStatus::Idle => "Open source · Zero telemetry · Automatic GitHub Releases updater.".into(),
+        UpdateStatus::Checking => "Checking GitHub Releases for updates…".into(),
+        UpdateStatus::UpToDate => format!("You have the latest version (v{CURRENT_VERSION})."),
+        UpdateStatus::Available => format!("Version v{} is available.", snap.update.version),
+        UpdateStatus::Downloading => {
+            if snap.update.progress >= 0.0 {
+                format!(
+                    "Downloading v{} · {}%",
+                    snap.update.version,
+                    (snap.update.progress * 100.0).round() as u32
+                )
+            } else {
+                format!("Downloading v{}…", snap.update.version)
+            }
+        }
+        UpdateStatus::Ready => format!("Version v{} is downloaded and ready to install.", snap.update.version),
+        UpdateStatus::Installing => "Installing update and restarting Syll…".into(),
+        UpdateStatus::Error => {
+            if snap.update.error.is_empty() {
+                "Could not check for updates. Try again shortly.".into()
+            } else {
+                snap.update.error.clone()
+            }
+        }
+    };
+
+    let update_btn: Element = match snap.update.status {
+        UpdateStatus::Ready => button_primary("Restart to update")
+            .px(11.0)
+            .py(4.0)
+            .font_size(12.0)
+            .test_id("btn-install-update")
+            .on_click(move |_| app_upd_btn.send(Action::InstallUpdate)),
+        UpdateStatus::Available => button_primary("Download update")
+            .px(11.0)
+            .py(4.0)
+            .font_size(12.0)
+            .test_id("btn-download-update")
+            .on_click(move |_| app_upd_btn.send(Action::DownloadUpdate)),
+        UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Installing => {
+            button("Working…")
+                .px(11.0)
+                .py(4.0)
+                .font_size(12.0)
+                .disabled(true)
+        }
+        UpdateStatus::Idle | UpdateStatus::UpToDate | UpdateStatus::Error => {
+            button("Check for updates")
+                .px(11.0)
+                .py(4.0)
+                .font_size(12.0)
+                .test_id("btn-check-updates")
+                .on_click(move |_| app_upd_btn.send(Action::CheckForUpdates))
+        }
+    };
+
     let app_card = col()
         .w_full()
         .px(18.0)
@@ -585,6 +646,21 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .radius(10.0)
         .bg(t.card)
         .hairline(t.border)
+        .child(setting_row(
+            &format!("Syll v{CURRENT_VERSION}"),
+            &update_status_text,
+            update_btn,
+        ))
+        .child(setting_row(
+            "Update automatically",
+            "Download new GitHub Releases in the background; you choose when to restart.",
+            switch(auto_update_sig)
+                .test_id("switch-auto-update")
+                .on_change(move |_| {
+                    let v = auto_update_sig.get();
+                    app_auto_upd.update_settings(|cfg| cfg.auto_update = v);
+                }),
+        ))
         .child(setting_row(
             "Appearance",
             "Follow your system appearance or pin Light / Dark mode.",

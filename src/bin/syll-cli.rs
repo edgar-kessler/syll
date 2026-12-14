@@ -49,7 +49,7 @@ fn run(args: &[&str]) -> Result<()> {
     match args {
         [] | ["help" | "--help" | "-h"] => print!("{HELP}"),
         ["version" | "--version" | "-V"] => println!("{}", env!("CARGO_PKG_VERSION")),
-        ["start"] => launch(&["--headless"])?,
+        ["start"] => launch(&["--hidden"])?,
         ["start", "--window"] => launch(&[])?,
         ["stop"] => launch(&["--quit"])?,
         ["status"] => status(&Store::open()?),

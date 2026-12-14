@@ -5,6 +5,7 @@ use crate::{
     platform::{self, Cue, TargetApp},
     secret,
     state::{Action, ModelStatus, PillMode, PillState, Snapshot},
+    updater::{self, ReleaseInfo, UpdateState, UpdateStatus},
 };
 use anyhow::Result;
 use std::{
@@ -92,6 +93,17 @@ struct AiResult {
     target: TargetApp,
 }
 
+/// How often Syll looks for a new release while it runs.
+const UPDATE_CHECK_EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+/// Retry delay after a failed check or download (offline, rate limited).
+const UPDATE_RETRY_AFTER: Duration = Duration::from_secs(30 * 60);
+
+enum UpdateMsg {
+    Checked(Result<Option<ReleaseInfo>, String>),
+    Progress(f32),
+    Downloaded(Result<PathBuf, String>),
+}
+
 pub struct ControllerHandles {
     pub tx: Sender<Action>,
     pub shared: Arc<Mutex<Snapshot>>,
@@ -128,9 +140,12 @@ pub fn spawn(headless_demo: bool) -> ControllerHandles {
         String::new(),
         String::new(),
         PillState::default(),
-        audio::devices(),
+        // Listing microphones can wait for macOS's permission prompt – the controller thread
+        // fills them in, so the window never waits for it.
+        Vec::new(),
         Vec::new(),
         None,
+        UpdateState::default(),
     );
 
     let shared = Arc::new(Mutex::new(initial));
@@ -142,7 +157,7 @@ pub fn spawn(headless_demo: bool) -> ControllerHandles {
     std::thread::Builder::new()
         .name("syll-controller".into())
         .spawn(move || {
-            let mut ctrl = Controller::new(store, shared_bg, level_bg);
+            let mut ctrl = Controller::new(store, shared_bg, level_bg, headless_demo);
             if headless_demo {
                 ctrl.seed_demo_state();
             } else {
@@ -174,6 +189,14 @@ struct Controller {
     pending_final: Option<(TargetApp, f32, String, Vec<PathBuf>)>,
     ai_rx: Option<Receiver<AiResult>>,
     local_scan_rx: Option<Receiver<Vec<(String, String)>>>,
+    /// Microphone list being read in the background (macOS may hold it until the permission
+    /// prompt is answered – nothing else has to wait for that).
+    mic_list_rx: Option<Receiver<Vec<String>>>,
+    update_rx: Option<Receiver<UpdateMsg>>,
+    update: UpdateState,
+    /// When to look for a new release next (`None` in demo mode).
+    next_update_check: Option<Instant>,
+    demo_mode: bool,
     demo: Option<DemoRun>,
     downloading_model: Option<String>,
     microphones: Vec<String>,
@@ -192,6 +215,7 @@ impl Controller {
         store: Store,
         shared: Arc<Mutex<Snapshot>>,
         audio_level: Arc<AtomicU32>,
+        demo_mode: bool,
     ) -> Self {
         Self {
             store,
@@ -208,9 +232,23 @@ impl Controller {
             pending_final: None,
             ai_rx: None,
             local_scan_rx: None,
+            mic_list_rx: Some({
+                let (tx, rx) = mpsc::channel();
+                std::thread::Builder::new()
+                    .name("syll-mic-list".into())
+                    .spawn(move || {
+                        let _ = tx.send(audio::devices());
+                    })
+                    .ok();
+                rx
+            }),
+            update_rx: None,
+            update: UpdateState::default(),
+            next_update_check: (!demo_mode).then(|| Instant::now() + Duration::from_secs(8)),
+            demo_mode,
             demo: None,
             downloading_model: None,
-            microphones: audio::devices(),
+            microphones: Vec::new(),
             detected_local_providers: Vec::new(),
             pill: PillState::default(),
             pill_hide_at: None,
@@ -229,6 +267,7 @@ impl Controller {
         self.pill = PillState {
             mode: PillMode::Listening,
             label: "T3 Code".into(),
+            detail: String::new(),
             live: "Okay, so I'm testing live local dictation with Syll. Every word stays private on this device, and it's so fast.".into(),
             demo: true,
             elapsed_secs: 7,
@@ -569,6 +608,28 @@ impl Controller {
                 self.store.warning = None;
                 self.notice = None;
             }
+            Action::CheckForUpdates => {
+                self.start_update_check();
+            }
+            Action::DownloadUpdate => {
+                self.start_update_download();
+            }
+            Action::InstallUpdate => {
+                if let Some(archive) = self.update.staged_archive.clone() {
+                    self.update.status = UpdateStatus::Installing;
+                    self.publish();
+                    match updater::install_and_restart(&archive) {
+                        Ok(()) => {
+                            self.supervisor.stop();
+                            std::process::exit(0);
+                        }
+                        Err(err) => {
+                            self.update.status = UpdateStatus::Error;
+                            self.update.error = err;
+                        }
+                    }
+                }
+            }
             Action::Quit => {}
         }
         self.publish();
@@ -645,11 +706,103 @@ impl Controller {
         }
 
         // 1. Poll local provider scan.
+        if let Some(rx) = &self.mic_list_rx {
+            match rx.try_recv() {
+                Ok(list) => {
+                    self.microphones = list;
+                    self.mic_list_rx = None;
+                    dirty = true;
+                }
+                Err(mpsc::TryRecvError::Disconnected) => self.mic_list_rx = None,
+                Err(mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         if let Some(rx) = &self.local_scan_rx {
             if let Ok(found) = rx.try_recv() {
                 self.detected_local_providers = found;
                 self.local_scan_rx = None;
                 dirty = true;
+            }
+        }
+
+        // 1b. Background update check: shortly after start, then every few hours.
+        if let Some(due) = self.next_update_check {
+            if Instant::now() >= due {
+                let busy = matches!(
+                    self.update.status,
+                    UpdateStatus::Checking
+                        | UpdateStatus::Downloading
+                        | UpdateStatus::Ready
+                        | UpdateStatus::Installing
+                );
+                if self.store.settings.auto_update && !busy && !self.demo_mode {
+                    self.start_update_check();
+                    dirty = true;
+                }
+                self.next_update_check = Some(Instant::now() + UPDATE_CHECK_EVERY);
+            }
+        }
+
+        // 1c. Poll update check / download messages.
+        if let Some(rx) = self.update_rx.take() {
+            let mut keep = true;
+            let mut auto_dl = false;
+            while let Ok(msg) = rx.try_recv() {
+                dirty = true;
+                match msg {
+                    UpdateMsg::Checked(Ok(Some(info))) => {
+                        self.update.version = info.version;
+                        self.update.download_url = info.download_url;
+                        self.update.size = info.size;
+                        self.update.error.clear();
+                        self.update.progress = -1.0;
+                        self.update.status = UpdateStatus::Available;
+                        keep = false;
+                        if self.store.settings.auto_update {
+                            auto_dl = true;
+                        }
+                    }
+                    UpdateMsg::Checked(Ok(None)) => {
+                        self.update.status = UpdateStatus::UpToDate;
+                        self.update.error.clear();
+                        keep = false;
+                    }
+                    UpdateMsg::Checked(Err(err)) => {
+                        self.update.status = UpdateStatus::Error;
+                        self.update.error = err;
+                        keep = false;
+                        // Offline or rate limited: try again sooner than the regular interval.
+                        if let Some(next) = self.next_update_check.as_mut() {
+                            *next = (*next).min(Instant::now() + UPDATE_RETRY_AFTER);
+                        }
+                    }
+                    UpdateMsg::Progress(p) => {
+                        self.update.status = UpdateStatus::Downloading;
+                        self.update.progress = p;
+                    }
+                    UpdateMsg::Downloaded(Ok(path)) => {
+                        self.update.status = UpdateStatus::Ready;
+                        self.update.progress = 1.0;
+                        self.update.staged_archive = Some(path);
+                        self.update.error.clear();
+                        keep = false;
+                    }
+                    UpdateMsg::Downloaded(Err(err)) => {
+                        self.update.status = UpdateStatus::Error;
+                        self.update.error = err;
+                        keep = false;
+                        if let Some(next) = self.next_update_check.as_mut() {
+                            *next = (*next).min(Instant::now() + UPDATE_RETRY_AFTER);
+                        }
+                    }
+                }
+            }
+            if keep {
+                self.update_rx = Some(rx);
+            }
+            if auto_dl {
+                self.start_update_download();
             }
         }
 
@@ -693,6 +846,7 @@ impl Controller {
                 self.pill = PillState {
                     mode: PillMode::Done,
                     label: "Inserted".into(),
+                    detail: "Preview".into(),
                     live: String::new(),
                     demo: false,
                     elapsed_secs: 0,
@@ -929,6 +1083,48 @@ impl Controller {
         }
     }
 
+    fn start_update_check(&mut self) {
+        if matches!(
+            self.update.status,
+            UpdateStatus::Checking | UpdateStatus::Downloading | UpdateStatus::Installing
+        ) {
+            return;
+        }
+        self.update.status = UpdateStatus::Checking;
+        self.update.error.clear();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let _ = tx.send(UpdateMsg::Checked(updater::check_latest()));
+        });
+    }
+
+    fn start_update_download(&mut self) {
+        if self.update.download_url.is_empty()
+            || matches!(
+                self.update.status,
+                UpdateStatus::Downloading | UpdateStatus::Installing
+            )
+        {
+            return;
+        }
+        let url = self.update.download_url.clone();
+        let ver = self.update.version.clone();
+        let size = self.update.size;
+        self.update.status = UpdateStatus::Downloading;
+        self.update.progress = 0.0;
+        self.update.error.clear();
+        let (tx, rx) = mpsc::channel();
+        self.update_rx = Some(rx);
+        std::thread::spawn(move || {
+            let tx_p = tx.clone();
+            let res = updater::download_release(&url, &ver, size, move |p| {
+                let _ = tx_p.send(UpdateMsg::Progress(p));
+            });
+            let _ = tx.send(UpdateMsg::Downloaded(res));
+        });
+    }
+
     fn ensure_engine_ready(&mut self) {
         if self.downloading_model.is_some() {
             return;
@@ -999,6 +1195,7 @@ impl Controller {
         self.pill = PillState {
             mode: PillMode::Listening,
             label: "Live Preview".into(),
+            detail: String::new(),
             live: String::new(),
             demo: true,
             elapsed_secs: 0,
@@ -1037,6 +1234,7 @@ impl Controller {
                 self.pill = PillState {
                     mode: PillMode::Listening,
                     label: target.name.clone(),
+                    detail: String::new(),
                     live: String::new(),
                     demo: false,
                     elapsed_secs: 0,
@@ -1089,6 +1287,7 @@ impl Controller {
             self.pill = PillState {
                 mode: PillMode::Notice,
                 label: "Too short".into(),
+                detail: String::new(),
                 live: String::new(),
                 demo: false,
                 elapsed_secs: 0,
@@ -1159,6 +1358,7 @@ impl Controller {
             self.pill = PillState {
                 mode: PillMode::Notice,
                 label: "No speech heard".into(),
+                detail: String::new(),
                 live: String::new(),
                 demo: false,
                 elapsed_secs: 0,
@@ -1192,7 +1392,8 @@ impl Controller {
                     );
                     self.pill = PillState {
                         mode: PillMode::Polishing,
-                        label: profile.name.clone(),
+                        label: "Polishing".into(),
+                        detail: profile.name.clone(),
                         live: text.clone(),
                         demo: false,
                         elapsed_secs: 0,
@@ -1239,12 +1440,13 @@ impl Controller {
         let _ = self.store.count(&target.name, &trimmed, seconds);
 
         if self.store.settings.paste && !target.name.is_empty() {
-            match platform::insert_text(&text, self.store.settings.restore_clipboard) {
+            match platform::insert_text(&text, self.store.settings.restore_clipboard, &target) {
                 Ok(()) => {
                     platform::play_cue(Cue::Done, self.store.settings.sounds);
                     self.pill = PillState {
                         mode: PillMode::Done,
-                        label: format!("Inserted in {}", target.name),
+                        label: "Inserted".into(),
+                        detail: target.name.clone(),
                         live: String::new(),
                         demo: false,
                         elapsed_secs: 0,
@@ -1254,7 +1456,8 @@ impl Controller {
                     self.notice = Some(msg);
                     self.pill = PillState {
                         mode: PillMode::Notice,
-                        label: "Copied to clipboard".into(),
+                        label: "Copied".into(),
+                        detail: platform::PASTE_HINT.into(),
                         live: String::new(),
                         demo: false,
                         elapsed_secs: 0,
@@ -1267,6 +1470,7 @@ impl Controller {
             self.pill = PillState {
                 mode: PillMode::Done,
                 label: "Copied".into(),
+                detail: "Clipboard".into(),
                 live: String::new(),
                 demo: false,
                 elapsed_secs: 0,
@@ -1280,6 +1484,7 @@ impl Controller {
         self.pill = PillState {
             mode: PillMode::Error,
             label: message,
+            detail: String::new(),
             live: String::new(),
             demo: false,
             elapsed_secs: 0,
@@ -1305,6 +1510,7 @@ impl Controller {
             self.microphones.clone(),
             self.detected_local_providers.clone(),
             self.notice.clone(),
+            self.update.clone(),
         );
         if let Ok(mut guard) = self.shared.lock() {
             *guard = snap;
@@ -1331,6 +1537,7 @@ fn build_snapshot(
     microphones: Vec<String>,
     detected_local_providers: Vec<(String, String)>,
     notice: Option<String>,
+    update: UpdateState,
 ) -> Snapshot {
     let models = data::MODELS
         .iter()
@@ -1374,6 +1581,7 @@ fn build_snapshot(
         warning: store.warning.clone(),
         notice,
         detected_local_providers,
+        update,
     }
 }
 

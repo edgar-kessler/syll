@@ -18,6 +18,7 @@ fn demo_snapshot() -> Snapshot {
     snap.pill = PillState {
         mode: PillMode::Listening,
         label: "T3 Code".into(),
+        detail: String::new(),
         live: "Okay, so I'm testing live local dictation with Syll. Every word stays private on this device.".into(),
         demo: true,
         elapsed_secs: 6,
@@ -207,4 +208,66 @@ fn settings_shortcut_recorder_and_mic_test_work() {
     }
     assert!(saw_mic_test, "expected TestMicrophone(true) action");
     app.assert_no_errors();
+}
+
+fn gallery_state(mode: PillMode, label: &str, detail: &str, live: &str) -> PillState {
+    PillState {
+        mode,
+        label: label.into(),
+        detail: detail.into(),
+        live: live.into(),
+        demo: true,
+        elapsed_secs: 3,
+    }
+}
+
+/// Renders every pill state (floating overlay look) into one image for design review:
+/// `SYLL_GALLERY=/path/out.png cargo test -p syll-app --test ui pill_gallery -- --ignored`
+#[test]
+#[ignore]
+fn pill_gallery() {
+    let states = vec![
+        gallery_state(PillMode::Listening, "", "", ""),
+        gallery_state(PillMode::Listening, "", "", "Okay so the new pill"),
+        gallery_state(
+            PillMode::Listening,
+            "",
+            "",
+            "Okay, so I'm testing live local dictation with Syll. Every word stays private on this device and lands right where I am typing.",
+        ),
+        gallery_state(PillMode::Writing, "", "", ""),
+        gallery_state(PillMode::Polishing, "Polishing", "Formal", ""),
+        gallery_state(PillMode::Done, "Inserted", "Notes", ""),
+        gallery_state(PillMode::Done, "Copied", "Clipboard", ""),
+        gallery_state(PillMode::Notice, "No speech heard", "", ""),
+        gallery_state(PillMode::Notice, "Copied", syll_app::platform::PASTE_HINT, ""),
+        gallery_state(PillMode::Error, "Microphone access is blocked", "", ""),
+        gallery_state(PillMode::Error, "Transcription failed: the speech engine stopped responding while loading the model file from disk", "", ""),
+    ];
+    let level = Arc::new(AtomicU32::new(0.55f32.to_bits()));
+    let mut app = TestApp::new(move |_cx| {
+        let mut list = col().gap(18.0).p(28.0).items_center();
+        for s in &states {
+            let w = pill::pill_width(s);
+            list = list.child(
+                div()
+                    .w(w)
+                    .h(pill::PILL_HEIGHT)
+                    .child(pill::pill_capsule(s, level.clone(), true)),
+            );
+        }
+        col()
+            .full()
+            .bg(Color::rgb(0.16, 0.17, 0.2))
+            .items_center()
+            .justify(Justify::Center)
+            .child(list)
+    })
+    .size(640.0, 750.0)
+    .scale(2.0)
+    .dark();
+    app.wait_ms(900);
+    app.assert_no_errors();
+    let out = std::env::var("SYLL_GALLERY").unwrap_or_else(|_| "target/pill-gallery.png".into());
+    app.screenshot().save_png(&out).unwrap();
 }

@@ -11,6 +11,10 @@ pub struct TargetApp {
     pub name: String,
     pub exe: String,
     pub title: String,
+    /// Process id of the target app (0 when unknown).
+    pub pid: u32,
+    /// Native top-level window of the target (Windows `HWND`; 0 elsewhere or when unknown).
+    pub window: isize,
 }
 
 /// Returns the frontmost application outside of Syll, if detectable.
@@ -29,6 +33,7 @@ pub fn frontmost_app() -> TargetApp {
             if name.eq_ignore_ascii_case("syll") || bundle == syll::data::APP_ID {
                 return TargetApp::default();
             }
+            let pid: i32 = unsafe { objc2::msg_send![&*app, processIdentifier] };
             return TargetApp {
                 exe: if bundle.is_empty() {
                     name.to_lowercase()
@@ -37,6 +42,8 @@ pub fn frontmost_app() -> TargetApp {
                 },
                 name,
                 title: String::new(),
+                pid: pid.max(0) as u32,
+                window: 0,
             };
         }
         TargetApp::default()
@@ -72,6 +79,8 @@ pub fn frontmost_app() -> TargetApp {
             exe: name.to_lowercase(),
             name,
             title,
+            pid,
+            window: hwnd as isize,
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -91,13 +100,148 @@ pub fn frontmost_app() -> TargetApp {
             exe: title.to_lowercase(),
             name: title.clone(),
             title,
+            pid: 0,
+            window: 0,
         }
     }
 }
 
+/// Hands keyboard focus back to the app that was in front when dictation started, so the paste
+/// lands there even if something (a permission prompt, the Syll window) took focus meanwhile.
+pub fn refocus_target(target: &TargetApp) {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        if target.pid == 0 {
+            return;
+        }
+        unsafe {
+            let ws: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+            let front: *mut AnyObject = msg_send![ws, frontmostApplication];
+            if !front.is_null() {
+                let front_pid: i32 = msg_send![front, processIdentifier];
+                if front_pid == target.pid as i32 {
+                    return;
+                }
+            }
+            let app: *mut AnyObject = msg_send![
+                class!(NSRunningApplication),
+                runningApplicationWithProcessIdentifier: target.pid as i32
+            ];
+            if app.is_null() {
+                return;
+            }
+            // NSApplicationActivateIgnoringOtherApps = 1 << 1
+            let _: bool = msg_send![app, activateWithOptions: 2usize];
+        }
+        std::thread::sleep(Duration::from_millis(70));
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetForegroundWindow, IsWindow, SetForegroundWindow,
+        };
+        let hwnd = target.window as windows_sys::Win32::Foundation::HWND;
+        if hwnd == 0 {
+            return;
+        }
+        unsafe {
+            if GetForegroundWindow() == hwnd || IsWindow(hwnd) == 0 {
+                return;
+            }
+            SetForegroundWindow(hwnd);
+        }
+        std::thread::sleep(Duration::from_millis(45));
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = target;
+    }
+}
+
+/// The app that has keyboard focus right now – taken just before Syll opens its overlay window,
+/// so [`restore_foreground`] can hand focus straight back (opening a window activates Syll).
+pub fn foreground_token() -> TargetApp {
+    frontmost_app()
+}
+
+/// Gives focus back to `token` immediately (no waiting) – used right after the pill window has
+/// opened. Does nothing when Syll itself was in front.
+pub fn restore_foreground(token: &TargetApp) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        if token.pid == 0 || token.pid == std::process::id() {
+            return;
+        }
+        let app: *mut AnyObject = msg_send![
+            class!(NSRunningApplication),
+            runningApplicationWithProcessIdentifier: token.pid as i32
+        ];
+        if !app.is_null() {
+            // NSApplicationActivateIgnoringOtherApps = 1 << 1
+            let _: bool = msg_send![app, activateWithOptions: 2usize];
+        }
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, SetForegroundWindow};
+        let hwnd = token.window as windows_sys::Win32::Foundation::HWND;
+        if hwnd != 0 && IsWindow(hwnd) != 0 {
+            SetForegroundWindow(hwnd);
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = token;
+    }
+}
+
+/// Index (in `os::monitors()` order) of the screen under the mouse pointer, if known.
+pub fn pointer_monitor(monitors: &[velt::prelude::os::Monitor]) -> Option<usize> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::POINT;
+        use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+        let mut pt = POINT { x: 0, y: 0 };
+        if unsafe { GetCursorPos(&mut pt) } == 0 {
+            return None;
+        }
+        // Monitor rects are in pt of their own screen; the cursor is in physical pixels.
+        let (x, y) = (pt.x as f32, pt.y as f32);
+        monitors.iter().position(|m| {
+            let s = m.scale.max(0.5);
+            let b = m.bounds;
+            x >= b.x * s && x < (b.x + b.w) * s && y >= b.y * s && y < (b.y + b.h) * s
+        })
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = monitors;
+        None
+    }
+}
+
+/// What to do when Syll couldn't paste by itself (the text is on the clipboard).
+pub const PASTE_HINT: &str = if cfg!(target_os = "macos") {
+    "Press ⌘V to paste"
+} else {
+    "Press Ctrl+V to paste"
+};
+
+/// Opens the system settings page that lets Syll paste into other apps (macOS Accessibility).
+pub fn open_paste_permission_settings() {
+    #[cfg(target_os = "macos")]
+    velt::prelude::os::open_path(
+        "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility",
+    );
+}
+
 /// Inserts text into the active app by placing it on the clipboard and issuing Cmd+V / Ctrl+V,
 /// optionally restoring the previous plain-text clipboard shortly after.
-pub fn insert_text(text: &str, restore_clipboard: bool) -> Result<(), String> {
+pub fn insert_text(text: &str, restore_clipboard: bool, target: &TargetApp) -> Result<(), String> {
     let previous = if restore_clipboard {
         read_clipboard_text()
     } else {
@@ -105,6 +249,7 @@ pub fn insert_text(text: &str, restore_clipboard: bool) -> Result<(), String> {
     };
 
     write_clipboard_text(text)?;
+    refocus_target(target);
     std::thread::sleep(Duration::from_millis(35));
     send_paste_shortcut()?;
 
@@ -299,153 +444,337 @@ fn send_paste_shortcut() -> Result<(), String> {
     }
 }
 
-/// Applies native capsule window chrome to the floating dictation pill window:
-/// - Floating above all apps & full-screen Spaces
-/// - Non-activating / click-through so typing focus stays in the target app
-/// - Razor-sharp pill corner clipping (`CALayer.cornerRadius` on macOS, `CreateRoundRectRgn` on Windows)
-pub fn style_pill_window(handle: WindowHandle, width: f32, height: f32) {
-    let Some(raw) = handle.raw_window_handle() else {
-        return;
-    };
+/// Gap between the floating pill and the bottom of the usable screen area (above the Dock /
+/// taskbar), in pt.
+pub const PILL_BOTTOM_MARGIN: f64 = 26.0;
+/// Gap between the floating pill and the top of the usable screen area (below the menu bar).
+pub const PILL_TOP_MARGIN: f64 = 14.0;
 
+/// Which screen the floating pill belongs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PillScreen {
+    /// The screen under the mouse pointer – where the user is working right now.
+    Pointer,
+    /// The screen the pill window already sits on (while it grows and shrinks).
+    Current,
+}
+
+/// Applies the native capsule chrome to the floating pill window once it exists:
+/// - floats above regular windows and full-screen Spaces, never takes focus or clicks
+/// - razor-sharp capsule corners (`CALayer.cornerRadius` on macOS, a DPI-aware rounded window
+///   region on Windows)
+/// - macOS: starts fully transparent; [`pill_present`] fades it in where it belongs
+pub fn pill_style(handle: WindowHandle, width: f32, height: f32) {
     #[cfg(target_os = "macos")]
-    {
+    unsafe {
         use objc2::msg_send;
         use objc2::runtime::AnyObject;
-        use objc2_app_kit::{NSColor, NSView, NSWindowCollectionBehavior};
-        use raw_window_handle::RawWindowHandle;
-
-        if let RawWindowHandle::AppKit(appkit) = raw {
-            unsafe {
-                let ns_view: *mut NSView = appkit.ns_view.as_ptr().cast();
-                if let Some(view) = ns_view.as_ref() {
-                    let _: () = msg_send![view, setWantsLayer: true];
-                    let layer: *mut AnyObject = msg_send![view, layer];
-                    if !layer.is_null() {
-                        let radius = (height * 0.5) as f64;
-                        let _: () = msg_send![layer, setCornerRadius: radius];
-                        let _: () = msg_send![layer, setMasksToBounds: true];
-                    }
-                    if let Some(win) = view.window() {
-                        // Float above regular windows and full-screen spaces.
-                        win.setLevel(25); // NSStatusWindowLevel
-                        win.setCollectionBehavior(
-                            NSWindowCollectionBehavior::CanJoinAllSpaces
-                                | NSWindowCollectionBehavior::FullScreenAuxiliary
-                                | NSWindowCollectionBehavior::Stationary,
-                        );
-                        win.setOpaque(false);
-                        win.setBackgroundColor(Some(&NSColor::clearColor()));
-                        win.setHasShadow(true);
-                        win.setIgnoresMouseEvents(true);
-                        let _ = width;
-                    }
-                }
-            }
+        let Some((view, win)) = mac::view_and_window(handle) else {
+            return;
+        };
+        let _: () = msg_send![view, setWantsLayer: true];
+        let layer: *mut AnyObject = msg_send![view, layer];
+        if !layer.is_null() {
+            let _: () = msg_send![layer, setCornerRadius: (height * 0.5) as f64];
+            let _: () = msg_send![layer, setMasksToBounds: true];
         }
+        // NSStatusWindowLevel: above normal windows, below system alerts.
+        let _: () = msg_send![win, setLevel: 25isize];
+        // CanJoinAllSpaces (1) | Stationary (16) | IgnoresCycle (64) | FullScreenAuxiliary (256)
+        let _: () = msg_send![win, setCollectionBehavior: 1usize | 16 | 64 | 256];
+        let _: () = msg_send![win, setOpaque: false];
+        let clear: *mut AnyObject = msg_send![objc2::class!(NSColor), clearColor];
+        let _: () = msg_send![win, setBackgroundColor: clear];
+        let _: () = msg_send![win, setHasShadow: true];
+        let _: () = msg_send![win, setIgnoresMouseEvents: true];
+        let _: () = msg_send![win, setAlphaValue: 0.0f64];
+        let _ = width;
     }
 
     #[cfg(windows)]
     {
-        use raw_window_handle::RawWindowHandle;
-        use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
             WS_EX_TOPMOST, WS_EX_TRANSPARENT,
         };
-        if let RawWindowHandle::Win32(win32) = raw {
-            let hwnd = win32.hwnd.get();
-            unsafe {
-                let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                SetWindowLongPtrW(
-                    hwnd,
-                    GWL_EXSTYLE,
-                    ex | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT)
-                        as isize,
-                );
-                let rgn = CreateRoundRectRgn(
-                    0,
-                    0,
-                    width.round() as i32 + 1,
-                    height.round() as i32 + 1,
-                    height.round() as i32,
-                    height.round() as i32,
-                );
-                if rgn != 0 {
-                    SetWindowRgn(hwnd, rgn, 1);
-                }
-            }
+        let Some(hwnd) = win::hwnd(handle) else {
+            return;
+        };
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            SetWindowLongPtrW(
+                hwnd,
+                GWL_EXSTYLE,
+                ex | (WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_TRANSPARENT)
+                    as isize,
+            );
+        }
+        let _ = (width, height);
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = (handle, width, height);
+    }
+}
+
+/// Shows the pill centred on the screen under the mouse pointer: on macOS it grows out of a
+/// small capsule while fading in; elsewhere it simply moves into place.
+pub fn pill_present(handle: WindowHandle, width: f32, height: f32, bottom: bool) {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::msg_send;
+        use objc2_foundation::{NSPoint, NSRect, NSSize};
+        let Some((_, win)) = mac::view_and_window(handle) else {
+            return;
+        };
+        let screen = mac::screen_under_pointer();
+        let Some(target) = mac::pill_frame(screen, width as f64, height as f64, bottom) else {
+            return;
+        };
+        let start_w = (height as f64 * 1.9).min(target.size.width);
+        let start = NSRect::new(
+            NSPoint::new(
+                mac::snap(screen, target.origin.x + (target.size.width - start_w) * 0.5),
+                target.origin.y,
+            ),
+            NSSize::new(start_w, target.size.height),
+        );
+        let _: () = msg_send![win, setAlphaValue: 0.0f64];
+        let _: () = msg_send![win, setFrame: start, display: true];
+        let _: () = msg_send![win, orderFrontRegardless];
+        mac::animate(0.24, "easeOut", || {
+            let animator: *mut objc2::runtime::AnyObject = msg_send![win, animator];
+            let _: () = msg_send![animator, setAlphaValue: 1.0f64];
+            let _: () = msg_send![animator, setFrame: target, display: true];
+        });
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(hwnd) = win::hwnd(handle) {
+            win::place(hwnd, width, height, bottom, PillScreen::Pointer);
         }
     }
 
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let _ = (raw, width, height);
+        let _ = (handle, width, height, bottom);
     }
 }
 
-/// Resizes and re-centers the floating pill window smoothly around its horizontal center.
-#[allow(unused_variables)]
-pub fn resize_pill_window(handle: WindowHandle, width: f32, height: f32, bottom: bool) {
-    let Some(raw) = handle.raw_window_handle() else {
-        return;
-    };
-
+/// Resizes the pill while it is on screen, keeping it exactly centred on its screen (no drift):
+/// animated on macOS, immediate elsewhere.
+pub fn pill_resize(handle: WindowHandle, width: f32, height: f32, bottom: bool) {
     #[cfg(target_os = "macos")]
-    {
+    unsafe {
         use objc2::msg_send;
         use objc2::runtime::AnyObject;
-        use objc2_app_kit::NSView;
-        use objc2_foundation::{NSPoint, NSRect, NSSize};
-        use raw_window_handle::RawWindowHandle;
-
-        if let RawWindowHandle::AppKit(appkit) = raw {
-            unsafe {
-                let ns_view: *mut NSView = appkit.ns_view.as_ptr().cast();
-                if let Some(view) = ns_view.as_ref() {
-                    if let Some(win) = view.window() {
-                        let frame = win.frame();
-                        let center_x = frame.origin.x + frame.size.width * 0.5;
-                        let new_x = (center_x - width as f64 * 0.5).round();
-                        let new_frame = NSRect::new(
-                            NSPoint::new(new_x, frame.origin.y),
-                            NSSize::new(width as f64, height as f64),
-                        );
-                        win.setFrame_display_animate(new_frame, true, false);
-                        let layer: *mut AnyObject = msg_send![view, layer];
-                        if !layer.is_null() {
-                            let radius = (height * 0.5) as f64;
-                            let _: () = msg_send![layer, setCornerRadius: radius];
-                        }
-                    }
-                }
-            }
+        let Some((_, win)) = mac::view_and_window(handle) else {
+            return;
+        };
+        let mut screen: *mut AnyObject = msg_send![win, screen];
+        if screen.is_null() {
+            screen = mac::screen_under_pointer();
         }
+        let Some(target) = mac::pill_frame(screen, width as f64, height as f64, bottom) else {
+            return;
+        };
+        mac::animate(0.2, "easeOut", || {
+            let animator: *mut AnyObject = msg_send![win, animator];
+            let _: () = msg_send![animator, setFrame: target, display: true];
+        });
     }
 
     #[cfg(windows)]
     {
-        use raw_window_handle::RawWindowHandle;
-        use windows_sys::Win32::Foundation::RECT;
-        use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+        if let Some(hwnd) = win::hwnd(handle) {
+            win::place(hwnd, width, height, bottom, PillScreen::Current);
+        }
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = (handle, width, height, bottom);
+    }
+}
+
+/// Fades the pill out (macOS). The window stays alive – fully transparent and click-through – so
+/// the next dictation appears instantly. Returns `false` where windows can't fade (caller closes).
+pub fn pill_dismiss(handle: WindowHandle) -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        let Some((_, win)) = mac::view_and_window(handle) else {
+            return false;
         };
-        if let RawWindowHandle::Win32(win32) = raw {
-            let hwnd = win32.hwnd.get();
-            unsafe {
-                let mut rect: RECT = std::mem::zeroed();
-                if GetWindowRect(hwnd, &mut rect) != 0 {
-                    let cx = (rect.left + rect.right) / 2;
-                    let w = width.round() as i32;
-                    let h = height.round() as i32;
-                    let nx = cx - w / 2;
-                    SetWindowPos(hwnd, HWND_TOPMOST, nx, rect.top, w, h, SWP_NOACTIVATE);
-                    let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h);
-                    if rgn != 0 {
-                        SetWindowRgn(hwnd, rgn, 1);
-                    }
+        mac::animate(0.2, "easeIn", || {
+            let animator: *mut AnyObject = msg_send![win, animator];
+            let _: () = msg_send![animator, setAlphaValue: 0.0f64];
+        });
+        true
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = handle;
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::{class, msg_send};
+    use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
+    use raw_window_handle::RawWindowHandle;
+    use velt::prelude::WindowHandle;
+
+    pub(super) unsafe fn view_and_window(
+        handle: WindowHandle,
+    ) -> Option<(*mut AnyObject, *mut AnyObject)> {
+        let RawWindowHandle::AppKit(appkit) = handle.raw_window_handle()? else {
+            return None;
+        };
+        let view: *mut AnyObject = appkit.ns_view.as_ptr().cast();
+        if view.is_null() {
+            return None;
+        }
+        let win: *mut AnyObject = msg_send![view, window];
+        (!win.is_null()).then_some((view, win))
+    }
+
+    /// The screen the mouse pointer is on (falls back to the main screen).
+    pub(super) unsafe fn screen_under_pointer() -> *mut AnyObject {
+        let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
+        let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+        if !screens.is_null() {
+            let count: usize = msg_send![screens, count];
+            for i in 0..count {
+                let screen: *mut AnyObject = msg_send![screens, objectAtIndex: i];
+                let f: NSRect = msg_send![screen, frame];
+                if mouse.x >= f.origin.x
+                    && mouse.x <= f.origin.x + f.size.width
+                    && mouse.y >= f.origin.y
+                    && mouse.y <= f.origin.y + f.size.height
+                {
+                    return screen;
                 }
+            }
+        }
+        msg_send![class!(NSScreen), mainScreen]
+    }
+
+    /// Rounds a coordinate to the screen's pixel grid so the capsule edge stays crisp.
+    pub(super) unsafe fn snap(screen: *mut AnyObject, v: f64) -> f64 {
+        let scale: f64 = if screen.is_null() {
+            2.0
+        } else {
+            msg_send![screen, backingScaleFactor]
+        };
+        let scale = if scale > 0.0 { scale } else { 2.0 };
+        (v * scale).round() / scale
+    }
+
+    /// Frame (AppKit coordinates, origin bottom-left) of a pill centred in the usable area of
+    /// `screen` – horizontally centred, just above the Dock or just below the menu bar.
+    pub(super) unsafe fn pill_frame(
+        screen: *mut AnyObject,
+        width: f64,
+        height: f64,
+        bottom: bool,
+    ) -> Option<NSRect> {
+        if screen.is_null() {
+            return None;
+        }
+        let area: NSRect = msg_send![screen, visibleFrame];
+        let width = width.min(area.size.width - 24.0).max(height);
+        let x = snap(screen, area.origin.x + (area.size.width - width) * 0.5);
+        let y = if bottom {
+            snap(screen, area.origin.y + super::PILL_BOTTOM_MARGIN)
+        } else {
+            snap(
+                screen,
+                area.origin.y + area.size.height - height - super::PILL_TOP_MARGIN,
+            )
+        };
+        Some(NSRect::new(NSPoint::new(x, y), NSSize::new(width, height)))
+    }
+
+    /// Runs `f` inside an `NSAnimationContext` group so `animator` changes glide.
+    pub(super) unsafe fn animate(duration: f64, curve: &str, f: impl FnOnce()) {
+        let ctx_class = class!(NSAnimationContext);
+        let _: () = msg_send![ctx_class, beginGrouping];
+        let ctx: *mut AnyObject = msg_send![ctx_class, currentContext];
+        if !ctx.is_null() {
+            let _: () = msg_send![ctx, setDuration: duration];
+            if let Some(timing) = AnyClass::get("CAMediaTimingFunction") {
+                let name = NSString::from_str(curve);
+                let function: *mut AnyObject = msg_send![timing, functionWithName: &*name];
+                if !function.is_null() {
+                    let _: () = msg_send![ctx, setTimingFunction: function];
+                }
+            }
+        }
+        f();
+        let _: () = msg_send![ctx_class, endGrouping];
+    }
+}
+
+#[cfg(windows)]
+mod win {
+    use super::PillScreen;
+    use raw_window_handle::RawWindowHandle;
+    use velt::prelude::WindowHandle;
+    use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateRoundRectRgn, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, SetWindowRgn,
+        MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    use windows_sys::Win32::UI::HiDpi::GetDpiForWindow;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+    };
+
+    pub(super) fn hwnd(handle: WindowHandle) -> Option<HWND> {
+        match handle.raw_window_handle()? {
+            RawWindowHandle::Win32(w) => Some(w.hwnd.get() as HWND),
+            _ => None,
+        }
+    }
+
+    /// Centres the pill on its monitor's work area (above the taskbar or below the top edge),
+    /// sized in physical pixels for the window's DPI, with a matching rounded region.
+    pub(super) fn place(hwnd: HWND, width: f32, height: f32, bottom: bool, screen: PillScreen) {
+        unsafe {
+            let monitor = match screen {
+                PillScreen::Pointer => {
+                    let mut pt = POINT { x: 0, y: 0 };
+                    GetCursorPos(&mut pt);
+                    MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
+                }
+                PillScreen::Current => MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST),
+            };
+            let mut info: MONITORINFO = std::mem::zeroed();
+            info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
+            if GetMonitorInfoW(monitor, &mut info) == 0 {
+                return;
+            }
+            let work: RECT = info.rcWork;
+            let dpi = GetDpiForWindow(hwnd);
+            let scale = if dpi == 0 { 1.0 } else { dpi as f32 / 96.0 };
+            let w = (width * scale).round() as i32;
+            let h = (height * scale).round() as i32;
+            let x = work.left + ((work.right - work.left) - w) / 2;
+            let y = if bottom {
+                work.bottom - h - (super::PILL_BOTTOM_MARGIN as f32 * scale).round() as i32
+            } else {
+                work.top + (super::PILL_TOP_MARGIN as f32 * scale).round() as i32
+            };
+            SetWindowPos(hwnd, HWND_TOPMOST, x, y, w, h, SWP_NOACTIVATE);
+            let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h);
+            if rgn != 0 {
+                SetWindowRgn(hwnd, rgn, 1);
             }
         }
     }

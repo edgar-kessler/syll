@@ -2,7 +2,7 @@
 use crate::{
     pill,
     state::{Action, AppHandle, PillMode, PillState, Snapshot},
-    ui::brand_mark,
+    ui::brand_tile,
 };
 use syll::data::{DEFAULT_MODEL, MODELS};
 use velt::prelude::*;
@@ -20,6 +20,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let preview_pill = PillState {
         mode: PillMode::Listening,
         label: "Syll".into(),
+        detail: String::new(),
         live: "Speak anywhere. Your voice never leaves this device.".into(),
         demo: true,
         elapsed_secs: 3,
@@ -30,7 +31,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
             .w_full()
             .gap(18.0)
             .items_center()
-            .child(brand_mark(44.0))
+            .child(brand_tile(64.0))
             .child(
                 col()
                     .gap(6.0)

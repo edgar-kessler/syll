@@ -93,7 +93,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
 
     // Top apps list
     let mut apps_sorted: Vec<(&String, &syll::data::Tally)> = stats.apps.iter().collect();
-    apps_sorted.sort_by(|a, b| b.1.words.cmp(&a.1.words));
+    apps_sorted.sort_by_key(|a| std::cmp::Reverse(a.1.words));
     let max_app_words = apps_sorted.first().map_or(1, |(_, t)| t.words.max(1)) as f32;
 
     let mut apps_list = col().w_full().gap(10.0);

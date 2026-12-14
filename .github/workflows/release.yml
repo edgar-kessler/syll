@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v2.0.0)"
+        description: "Release tag (e.g. v2.1.0)"
         required: false
-        default: "v2.0.0"
+        default: "v2.1.0"
 
 permissions:
   contents: write
@@ -76,13 +76,18 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
       - name: Package Syll.app and DMG
+        env:
+          MACOS_SIGNING_P12: ${{ secrets.MACOS_SIGNING_P12 }}
+          MACOS_SIGNING_P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
         run: |
           mkdir -p dist/Syll.app/Contents/MacOS dist/Syll.app/Contents/Resources
           cp target/release/syll dist/Syll.app/Contents/MacOS/syll
           cp target/release/syll-engine dist/Syll.app/Contents/MacOS/syll-engine
           cp target/release/syll-cli dist/Syll.app/Contents/MacOS/syll-cli
           cp app/icons/icon.icns dist/Syll.app/Contents/Resources/AppIcon.icns || true
-          cat > dist/Syll.app/Contents/Info.plist <<'PLIST'
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -z "$VERSION" ] || [ "$VERSION" = "main" ]; then VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1); fi
+          cat > dist/Syll.app/Contents/Info.plist <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
           <plist version="1.0">
@@ -90,18 +95,35 @@ jobs:
             <key>CFBundleName</key><string>Syll</string>
             <key>CFBundleDisplayName</key><string>Syll</string>
             <key>CFBundleIdentifier</key><string>de.edgarkessler.syll</string>
-            <key>CFBundleVersion</key><string>2.0.0</string>
-            <key>CFBundleShortVersionString</key><string>2.0.0</string>
+            <key>CFBundleVersion</key><string>${VERSION}</string>
+            <key>CFBundleShortVersionString</key><string>${VERSION}</string>
             <key>CFBundleExecutable</key><string>syll</string>
             <key>CFBundleIconFile</key><string>AppIcon</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>LSMinimumSystemVersion</key><string>13.0</string>
             <key>NSHighResolutionCapable</key><true/>
             <key>NSMicrophoneUsageDescription</key><string>Syll needs microphone access to transcribe your speech locally on this Mac.</string>
+            <key>NSAppleEventsUsageDescription</key><string>Syll pastes your dictation into the app you are using.</string>
           </dict>
           </plist>
           PLIST
-          codesign --force --deep --sign - dist/Syll.app
+          # A stable signing identity keeps macOS permissions (Microphone, Accessibility) across
+          # updates; without the secret the app is signed ad hoc.
+          if [ -n "${MACOS_SIGNING_P12:-}" ]; then
+            KC="$RUNNER_TEMP/syll-signing.keychain-db"
+            KC_PASS=$(openssl rand -hex 16)
+            echo "$MACOS_SIGNING_P12" | base64 --decode > "$RUNNER_TEMP/syll-signing.p12"
+            security create-keychain -p "$KC_PASS" "$KC"
+            security set-keychain-settings "$KC"
+            security unlock-keychain -p "$KC_PASS" "$KC"
+            security import "$RUNNER_TEMP/syll-signing.p12" -k "$KC" -P "$MACOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+            rm -f "$RUNNER_TEMP/syll-signing.p12"
+            codesign --force --deep --keychain "$KC" --sign "Syll Code Signing" dist/Syll.app
+          else
+            codesign --force --deep --sign - dist/Syll.app
+          fi
+          codesign --verify --deep --verbose=2 dist/Syll.app
           ditto -c -k --keepParent dist/Syll.app dist/Syll-macOS-arm64.zip
           mkdir -p dist/dmg-stage
           cp -R dist/Syll.app dist/dmg-stage/

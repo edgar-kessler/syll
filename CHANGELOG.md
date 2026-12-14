@@ -1,4 +1,17 @@
-﻿# Changelog
+# Changelog
+
+## 2.1.0 — Twin Pills
+
+- **New logo – "Twin Pills".** Two slanted capsules, like two lines of text sliding in. New app icon, Dock icon, menu bar / tray icon (adapts to light and dark), header mark, favicon and website.
+- **The pill is always centred.** It appears in the middle of the screen you are working on (the one under the mouse pointer), just above the Dock / taskbar or below the menu bar, and stays centred while it grows with your words. The off-centre position Syll 2.0 remembered is cleared automatically.
+- **Redesigned pill states.** A glowing check that draws itself for *Inserted · App*, *Copied · Clipboard*, a spinner for *Polishing · Style*, clear symbols for notices and errors, a status light in the right cap (crimson while listening, emerald when done), a soft shimmer while text is being finished, and long messages are shortened neatly.
+- **Smoother on macOS.** The pill grows and fades in and out with native animation and never takes focus from the app you are dictating into. Before pasting, Syll makes sure that app is in front again.
+- **Windows:** the pill now has the right size and rounded corners on high-DPI displays.
+- **Syll updates itself.** It checks GitHub Releases shortly after start and every 6 hours, downloads new versions in the background, verifies them (size, package, code signature), and swaps them in with a backup that is restored if anything fails. *Restart to update* appears in the header; the tray menu has *Check for Updates…*.
+- **Permissions survive updates (macOS).** Releases are signed with a stable Syll identity, so Microphone and Accessibility permissions stay granted after updating.
+- **Clear help when pasting is blocked.** The pill says *Copied · Press ⌘V to paste*, and the banner has a button that opens the Accessibility settings.
+- **Faster start.** The window no longer waits for the macOS microphone prompt.
+- **CLI:** `syll-cli start` starts Syll in the background again (`--hidden`).
 
 ## 2.0.0 — Syll (Velt Rewrite)
 

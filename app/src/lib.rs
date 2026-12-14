@@ -5,6 +5,7 @@ pub mod platform;
 pub mod secret;
 pub mod state;
 pub mod ui;
+pub mod updater;
 
 use state::{AppHandle, Page};
 use velt::prelude::*;

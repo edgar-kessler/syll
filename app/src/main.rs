@@ -15,13 +15,18 @@ fn main() {
         .any(|a| matches!(a.as_str(), "--screenshot" | "--script" | "--dump-tree"));
     let demo_mode = args.iter().any(|a| a == "--demo")
         || std::env::var("SYLL_DEMO").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
-    let start_hidden = args.iter().any(|a| a == "--headless") || os::autostarted();
+    let start_hidden = args.iter().any(|a| matches!(a.as_str(), "--hidden" | "--background"))
+        || os::autostarted();
     let initial_page = arg_value(&args, "--page")
         .or_else(|| std::env::var("SYLL_PAGE").ok())
         .map(|s| parse_page(&s))
         .unwrap_or(Page::Dictate);
 
+    forget_stale_pill_position();
     let handle = init_handle(demo_mode, initial_page);
+    if args.iter().any(|a| a == "--preview-pill") {
+        handle.send(Action::StartDemoPill);
+    }
     let initial_shortcut = handle.snapshot.with(|s| s.settings.shortcut.clone());
     let initial_theme = arg_value(&args, "--theme")
         .or_else(|| std::env::var("SYLL_THEME").ok())
@@ -38,6 +43,7 @@ fn main() {
     let h_tray_dictate = handle.clone();
     let h_tray_demo = handle.clone();
     let h_tray_quit = handle.clone();
+    let h_tray_update = handle.clone();
     let h_single = handle.clone();
 
     let tray_menu = os::TrayMenu::new()
@@ -48,6 +54,12 @@ fn main() {
         })
         .item("Preview Live Pill", move || {
             h_tray_demo.send(Action::StartDemoPill);
+        })
+        .separator()
+        .item("Check for Updates…", move || {
+            h_tray_update.send(Action::CheckForUpdates);
+            h_tray_update.page.set(Page::Settings);
+            os::show_window();
         })
         .separator()
         .item("Quit Syll", move || {
@@ -68,6 +80,8 @@ fn main() {
         .start_hidden(start_hidden && !is_headless)
         .tray(
             os::Tray::new()
+                .icon(include_bytes!("../../assets/brand/tray.svg"))
+                .template(true)
                 .tooltip("Syll — Local voice dictation")
                 .menu(tray_menu),
         )
@@ -77,10 +91,17 @@ fn main() {
                 os::quit();
             } else if args.iter().any(|a| a == "--toggle") {
                 h_single.send(Action::ToggleDictation);
+            } else if args.iter().any(|a| a == "--preview-pill") {
+                h_single.send(Action::StartDemoPill);
             } else {
                 os::show_window();
             }
         });
+
+    // macOS takes the Dock icon from the app bundle; elsewhere the window needs it.
+    if !cfg!(target_os = "macos") {
+        app_builder = app_builder.icon(include_bytes!("../icons/128x128@2x.png"));
+    }
 
     if !syll_app::platform::is_polled_shortcut(&initial_shortcut) {
         handle.registered_shortcut.set(Some(initial_shortcut.clone()));
@@ -90,6 +111,26 @@ fn main() {
     }
 
     app_builder.run();
+}
+
+/// Syll 2.0 let the window system remember where the floating pill was last shown, which pinned
+/// it off-centre after display changes. The pill now centres itself every time – drop the file.
+fn forget_stale_pill_position() {
+    let base = if cfg!(target_os = "macos") {
+        std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join("Library/Application Support"))
+    } else if cfg!(windows) {
+        std::env::var_os("APPDATA").map(std::path::PathBuf::from)
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))
+    };
+    if let Some(base) = base {
+        let _ = std::fs::remove_file(
+            base.join(syll::data::APP_ID).join("window-state-syll-pill.json"),
+        );
+    }
 }
 
 fn arg_value(args: &[String], flag: &str) -> Option<String> {
