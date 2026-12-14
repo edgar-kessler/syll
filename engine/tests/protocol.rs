@@ -1,3 +1,4 @@
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
 use std::{
     io::Write,
@@ -7,8 +8,10 @@ use std::{
 
 #[test]
 fn malformed_and_missing_model_requests_do_not_kill_worker() {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_vorto-engine"))
-        .creation_flags(0x08000000)
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_syll-engine"));
+    #[cfg(windows)]
+    cmd.creation_flags(0x08000000);
+    let mut child = cmd
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -19,7 +22,7 @@ fn malformed_and_missing_model_requests_do_not_kill_worker() {
     writeln!(
         input,
         "{}",
-        serde_json::json!({"op":"load", "root":"Z:/", "model":"whisper-base"})
+        serde_json::json!({"op":"load", "root":"/nonexistent-syll-root", "model":"whisper-base"})
     )
     .unwrap();
     writeln!(

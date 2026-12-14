@@ -4,15 +4,16 @@
 use crate::emit;
 use anyhow::{bail, Context, Result};
 use sha2::{Digest, Sha256};
+#[cfg(windows)]
+use std::os::windows::fs::OpenOptionsExt;
 use std::{
     fs,
     io::{BufWriter, Read, Seek, SeekFrom, Write},
-    os::windows::fs::OpenOptionsExt,
     path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
-use vorto::{data, protocol::Event};
+use syll::{data, protocol::Event};
 
 /// Attempts per file before a dropped connection becomes an error the user sees.
 const ATTEMPTS: u32 = 5;
@@ -22,16 +23,8 @@ pub fn download(root: &Path, id: &str) -> Result<()> {
     let total: u64 = entry.files.iter().map(|f| f.size).sum();
     let models = root.join("models");
     fs::create_dir_all(&models)?;
-    // One download of a model at a time, also across engines. Windows releases the lock, and
-    // deletes its file, when this process ends, however it ends.
-    let _lock = fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .share_mode(0)
-        .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE)
-        .open(models.join(format!(".{id}.lock")))
-        .map_err(|_| anyhow::anyhow!("{} is already downloading.", entry.name))?;
+    // One download of a model at a time, also across engines.
+    let _lock = acquire_download_lock(&models.join(format!(".{id}.lock")), entry.name)?;
     let partial = models.join(format!(".{id}.partial"));
     // Files from another revision of the model can't be continued.
     let revision = partial.join("revision");
@@ -211,7 +204,7 @@ fn fetch(
         Ok(response) => response,
         Err(ureq::Error::Status(401 | 404 | 410, _)) => {
             return Err(Failure::Final(anyhow::anyhow!(
-                "This version of the model can't be downloaded any more. Update Vorto to get a current one."
+                "This version of the model can't be downloaded any more. Update Syll to get a current one."
             )))
         }
         Err(ureq::Error::Status(403, _)) => {
@@ -235,7 +228,7 @@ fn fetch(
         // it asks for gives the same answer every time.
         Err(ureq::Error::Transport(t)) if t.kind() == ureq::ErrorKind::ProxyUnauthorized => {
             return Err(Failure::Final(anyhow::anyhow!(
-                "The download was blocked. The proxy on this network needs a sign-in Vorto can't provide."
+                "The download was blocked. The proxy on this network needs a sign-in Syll can't provide."
             )))
         }
         // Other refusals include a busy proxy (502 to 504), so they get the usual attempts.
@@ -314,7 +307,7 @@ fn agent(name: &'static str) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(30))
-        .user_agent(concat!("Vorto/", env!("CARGO_PKG_VERSION")));
+        .user_agent(concat!("Syll/", env!("CARGO_PKG_VERSION")));
     // Windows' own TLS: it trusts the certificates Windows trusts, including a company's own.
     if let Ok(tls) = native_tls::TlsConnector::new() {
         builder = builder.tls_connector(Arc::new(tls));
@@ -332,26 +325,94 @@ fn agent(name: &'static str) -> ureq::Agent {
     builder.build()
 }
 
+struct DownloadLock {
+    #[allow(dead_code)]
+    file: fs::File,
+    #[cfg(not(windows))]
+    path: std::path::PathBuf,
+}
+
+#[cfg(not(windows))]
+impl Drop for DownloadLock {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_download_lock(path: &Path, name: &str) -> Result<DownloadLock> {
+    #[cfg(windows)]
+    {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_DELETE_ON_CLOSE)
+            .open(path)
+            .map_err(|_| anyhow::anyhow!("{name} is already downloading."))?;
+        Ok(DownloadLock { file })
+    }
+    #[cfg(not(windows))]
+    {
+        use std::os::unix::io::AsRawFd;
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(path)
+            .map_err(|_| anyhow::anyhow!("{name} is already downloading."))?;
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc != 0 {
+            bail!("{name} is already downloading.");
+        }
+        Ok(DownloadLock {
+            file,
+            path: path.to_path_buf(),
+        })
+    }
+}
+
+fn free_space(dir: &Path) -> Option<u64> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+        let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut free = 0u64;
+        let known = unsafe {
+            GetDiskFreeSpaceExW(
+                wide.as_ptr(),
+                &mut free,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        } != 0;
+        known.then_some(free)
+    }
+    #[cfg(unix)]
+    {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        let cpath = CString::new(dir.as_os_str().as_bytes()).ok()?;
+        let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+        if unsafe { libc::statvfs(cpath.as_ptr(), &mut stat) } == 0 {
+            Some((stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64))
+        } else {
+            None
+        }
+    }
+}
+
 fn ensure_space(dir: &Path, needed: u64, name: &str) -> Result<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
-    let mut free = 0u64;
-    let known = unsafe {
-        GetDiskFreeSpaceExW(
-            wide.as_ptr(),
-            &mut free,
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-        )
-    } != 0;
-    // Room to spare for the file system and the rest of the PC.
-    if known && free < needed + 200_000_000 {
-        bail!(
-            "There isn't enough free space for {name}. It needs about {:.1} GB, and {:.1} GB is free.",
-            (needed + 200_000_000) as f64 / 1e9,
-            free as f64 / 1e9
-        );
+    // Room to spare for the file system and the rest of the system.
+    if let Some(free) = free_space(dir) {
+        if free < needed + 200_000_000 {
+            bail!(
+                "There isn't enough free space for {name}. It needs about {:.1} GB, and {:.1} GB is free.",
+                (needed + 200_000_000) as f64 / 1e9,
+                free as f64 / 1e9
+            );
+        }
     }
     Ok(())
 }

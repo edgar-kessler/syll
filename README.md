@@ -1,74 +1,104 @@
-<div align="center">
+<p align="center">
+  <img src="assets/logo.svg" alt="Syll" width="84" height="84">
+</p>
 
-<img src="assets/logo.svg" width="80" height="80" alt="Vorto">
+<h1 align="center">Syll</h1>
 
-# Vorto
+<p align="center">
+  <strong>Speak anywhere. Local, open-source dictation — GPU-native in pure Rust with <a href="https://velt.edgarkessler.de/">Velt</a>.</strong><br>
+  macOS · Windows · Linux · No WebView · No telemetry · Your voice never leaves your device.
+</p>
 
-**Talk into any app. Your voice never leaves your PC.**
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/dictate-light.png">
+    <img src="docs/images/dictate-dark.png" alt="Syll main window and live crimson dictation pill" width="900">
+  </picture>
+</p>
 
-### [Download for Windows](https://github.com/edgar-kessler/vorto/releases/latest/download/Vorto-Setup.exe)
+## Why Syll
 
-<br>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/dictate-dark.png">
-  <img src="docs/images/dictate-light.png" width="760" alt="The Vorto window">
-</picture>
-
-</div>
-
-## How it works
-
-Hold your shortcut, speak and let go. Your words appear where you were typing.
-
-- **Private:** speech recognition runs on your PC. No account, no telemetry.
-- **Fast:** text is there a moment after you let go, even after long dictations.
-- **Learns:** correct a word once and Vorto gets it right next time.
-- **Optional AI editing:** turn what you said into a clean email or a clear prompt, with a local model or a provider you choose.
-
-## Install
-
-Download [Vorto-Setup.exe](https://github.com/edgar-kessler/vorto/releases/latest/download/Vorto-Setup.exe), or use PowerShell:
-
-```powershell
-irm https://edgar-kessler.github.io/vorto/install.ps1 | iex
-```
-
-Vorto needs Windows 10 22H2 or 11 and a processor with AVX2, which most PCs since 2015 have. It isn't code-signed yet, so if Windows warns you, select **More info**, then **Run anyway**.
+- **100% pure Rust & GPU-native.** Built on [Velt](https://velt.edgarkessler.de/) (`velt 0.2`) — no Electron, no Tauri, no WebView2, no JavaScript. Renders at 120 FPS with sub-millisecond frame times.
+- **Live-streaming dictation pill.** Starts as a compact obsidian capsule with glowing crimson audio-reactive waveform bars and expands smoothly as your words stream in real time, fading older words cleanly off the left edge.
+- **Private by architecture.** Speech recognition runs locally inside an isolated subprocess (`syll-engine`). Audio never leaves your machine. Optional AI API keys live exclusively in your OS keychain.
+- **12 verified local voice models.** Every model is pinned to an exact Hugging Face commit and verified by SHA-256 before use — including Parakeet Ultra, Parakeet v3 Compact (INT4), Parakeet Deutsch, Whisper Large v3 Turbo (Q8 / Q5 / Deutsch), Distil-Whisper Large v3.5, and Apple Silicon Metal GPU acceleration.
+- **Learns your vocabulary.** Fix a misheard word once in History and Syll remembers it using phonetic alignment (Kölner Phonetik) to boost future recognition.
+- **Optional AI editing.** Turn rough speech into clean emails, chat messages, AI prompts, or structured notes using local models (Ollama, LM Studio) or any OpenAI / Anthropic API.
 
 ## Voice models
 
-You pick one during setup. It downloads once, and after that dictation works offline.
+Every model downloads once with SHA-256 verification and runs completely offline afterwards.
 
-| Model | Best for | Download |
-|---|---|---|
-| **Parakeet Ultra** | 25 European languages, recommended | 670 MB |
-| **Parakeet English** | English | 661 MB |
-| **Parakeet Deutsch** | German | 672 MB |
-| **Parakeet v3** | 25 European languages | 670 MB |
-| **Whisper Turbo** | 99 languages, with a graphics card | 574 MB |
-| **Whisper Small** | 99 languages | 488 MB |
-| **Whisper Base** | 99 languages, on slower PCs | 148 MB |
+| Model | Engine | Languages | Download | Best for |
+|---|---|---|---:|---|
+| **Parakeet Ultra** *(recommended)* | ONNX (CPU) | 25 European | 670 MB | Best all-around speed & accuracy |
+| **Parakeet v3 Compact** | ONNX INT4 (CPU) | 25 European | 409 MB | Lower RAM & smaller download |
+| **Parakeet English** | ONNX (CPU) | English | 661 MB | Fast English dictation |
+| **Parakeet Deutsch** | ONNX (CPU) | German | 672 MB | Fast German fine-tune |
+| **Parakeet v3** | ONNX (CPU) | 25 European | 670 MB | Baseline NVIDIA Parakeet v3 |
+| **Whisper Turbo Q8** | ggml (Metal / GPU) | 99 languages | 874 MB | High-precision multilingual on GPU |
+| **Whisper Turbo Deutsch** | ggml (Metal / GPU) | German | 574 MB | primeLine German Whisper Turbo |
+| **Distil-Whisper Large v3.5** | ggml (Metal / GPU) | English | 1520 MB | Flagship English distilled Whisper |
+| **Whisper Large v3** | ggml (Metal / GPU) | 99 languages | 1081 MB | Maximum multilingual accuracy |
+| **Whisper Turbo Q5** | ggml (Metal / GPU) | 99 languages | 574 MB | Balanced multilingual GPU model |
+| **Whisper Small Q5** | ggml (CPU / GPU) | 99 languages | 190 MB | Compact 99-language fallback |
+| **Whisper Base** | ggml (CPU) | 99 languages | 148 MB | Lightest footprint |
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/models-light.png">
+    <img src="docs/images/models-dark.png" alt="Syll Voice Models catalog" width="900">
+  </picture>
+</p>
+
+## Run from source
+
+```sh
+git clone https://github.com/edgar-kessler/syll.git
+cd syll
+
+# Build the voice engine and desktop app
+cargo build --release --workspace
+
+# Run Syll (or use `velt dev` for hot-reload development)
+cargo run --release -p syll-app
+```
+
+Preview the live dictation pill immediately with sample data:
+
+```sh
+SYLL_DEMO=1 cargo run -p syll-app
+```
 
 ## Command line
 
-All settings except API keys also work from the terminal. `vorto start` runs only the recording pill, with no window.
+`syll-cli` controls settings, models, vocabulary, and history from the terminal:
 
-```powershell
-vorto models download parakeet-en
-vorto shortcut "Right Ctrl"
-vorto words add Kubernetes
-vorto start
+```sh
+syll-cli status
+syll-cli models
+syll-cli models download parakeet-ultra
+syll-cli words add Kubernetes
+syll-cli history 10
 ```
 
-`vorto help` lists the rest.
+## Testing
 
-## Privacy
+```sh
+# Unit tests, protocol tests, and headless Velt UI tests
+cargo test --workspace
 
-Your voice stays on your PC. Vorto only goes online to download voice models and check for updates. If you choose an online provider for AI editing, it receives the text of your dictations, never the audio.
+# Headless 16-step end-to-end UI smoke test
+SYLL_DEMO=1 ./target/debug/syll --script "$(cat tests/smoke.txt)"
+```
 
-## Contributing
+## Architecture & Docs
 
-[Open an issue](https://github.com/edgar-kessler/vorto/issues/new/choose) for bugs and ideas. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build Vorto, and [SECURITY.md](SECURITY.md) how to report a security issue.
+- [Architecture](docs/architecture.md)
+- [Design guide](docs/design.md)
+- [Brand](docs/brand.md)
+- [Changelog](CHANGELOG.md)
 
-MIT License. Built on [Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA, [Whisper](https://github.com/openai/whisper) by OpenAI, [ONNX Runtime](https://github.com/microsoft/onnxruntime), [whisper.cpp](https://github.com/ggml-org/whisper.cpp) and [Tauri](https://tauri.app).
+## License
+
+MIT — see [LICENSE](LICENSE).

@@ -1,0 +1,251 @@
+//! Syll's GPU-native Velt user interface.
+pub mod ai;
+pub mod dictate;
+pub mod dictionary;
+pub mod history;
+pub mod models;
+pub mod onboarding;
+pub mod settings;
+pub mod stats;
+
+use crate::{
+    pill,
+    state::{Action, AppHandle, Page, Snapshot},
+};
+use syll::supervisor::Phase;
+use velt::prelude::*;
+
+/// Syll's vector brand mark: five crisp rounded acoustic bars forming a balanced syllable wave.
+pub fn brand_mark(size: f32) -> Element {
+    let t = theme();
+    let fg = t.foreground;
+    let accent = Color::rgb(0.957, 0.247, 0.369); // #F43F5E crimson accent
+    canvas(move |c| {
+        let bars = [0.36f32, 0.68, 1.0, 0.68, 0.36];
+        let count = bars.len() as f32;
+        let bar_w = (c.width() * 0.125).max(1.8);
+        let gap = (c.width() - count * bar_w) / (count + 1.0);
+        let cy = c.height() * 0.5;
+        for (i, &ratio) in bars.iter().enumerate() {
+            let h = (c.height() * 0.82 * ratio).max(bar_w);
+            let x = gap + i as f32 * (bar_w + gap);
+            let y = cy - h * 0.5;
+            let color = if i == 2 { accent } else { fg };
+            c.fill(Rect::new(x, y, bar_w, h), bar_w * 0.5, color);
+        }
+    })
+    .size(size, size)
+}
+
+/// Root view of the Syll main window.
+pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
+    app.sync_from_shared();
+    let snap = app.snapshot.get();
+    pill::sync_overlay_window(&app, &snap, allow_overlay_window);
+
+    let t = theme();
+    let current_page = app.page.get();
+
+    // If first-run onboarding hasn't been completed yet, show the crisp onboarding flow.
+    if !snap.settings.onboarded {
+        return stack()
+            .full()
+            .bg(t.background)
+            .child(onboarding::view(&app, &snap));
+    }
+
+    let attention = snap.phase == Phase::Error || snap.phase == Phase::Setup;
+
+    let top_bar = header_bar(&app, &snap, current_page, attention);
+
+    let page_body: Element = match current_page {
+        Page::Dictate => dictate::view(&app, &snap),
+        Page::History => history::view(&app, &snap),
+        Page::Stats => stats::view(&app, &snap),
+        Page::Dictionary => dictionary::view(&app, &snap),
+        Page::Ai => ai::view(&app, &snap),
+        Page::Models => models::view(&app, &snap),
+        Page::Settings => settings::view(&app, &snap),
+    };
+
+    let banner = warning_banner(&app, &snap);
+
+    let content = scroll()
+        .grow(1.0)
+        .w_full()
+        .child(
+            col()
+                .w_full()
+                .items_center()
+                .child(
+                    col()
+                        .w_full()
+                        .max_w(880.0)
+                        .px(36.0)
+                        .pt(28.0)
+                        .pb(56.0)
+                        .gap(24.0)
+                        .child_opt(banner)
+                        .child(page_body),
+                ),
+        );
+
+    col()
+        .full()
+        .bg(t.background)
+        .color(t.foreground)
+        .child(top_bar)
+        .child(content)
+}
+
+fn header_bar(
+    app: &AppHandle,
+    snap: &Snapshot,
+    current: Page,
+    attention: bool,
+) -> Element {
+    let t = theme();
+    let mut nav_row = row().gap(4.0).items_center();
+    for &(page, label, tid) in Page::ALL {
+        let active = current == page;
+        let show_dot = page == Page::Dictate && attention && current != Page::Dictate;
+        let app_c = app.clone();
+        let tab = row()
+            .px(10.0)
+            .py(6.0)
+            .gap(6.0)
+            .radius(6.0)
+            .items_center()
+            .bg(if active { t.secondary } else { Color::TRANSPARENT })
+            .color(if active {
+                t.foreground
+            } else {
+                t.muted_foreground
+            })
+            .hover(move |v| {
+                v.bg(t.secondary).color(t.foreground)
+            })
+            .cursor(Cursor::Pointer)
+            .test_id(tid)
+            .on_click(move |_| app_c.page.set(page))
+            .child(text(label).font_size(13.0).weight(if active { 600 } else { 500 }))
+            .when(show_dot, |r| {
+                r.child(
+                    div()
+                        .size(6.0, 6.0)
+                        .rounded_full()
+                        .bg(Color::rgb(0.957, 0.247, 0.369)),
+                )
+            });
+        nav_row = nav_row.child(tab);
+    }
+
+    let (dot_color, status_label) = match snap.phase {
+        Phase::Ready if snap.recording => (Color::rgb(0.957, 0.247, 0.369), "Listening"),
+        Phase::Ready => (t.success, "Ready"),
+        Phase::Starting => (t.warning, "Loading"),
+        Phase::Downloading => (t.info, "Downloading"),
+        Phase::Transcribing => (Color::rgb(0.957, 0.247, 0.369), "Writing"),
+        Phase::Sleeping => (t.muted_foreground, "Idle"),
+        Phase::Setup => (t.warning, "Setup"),
+        Phase::Error => (t.destructive, "Error"),
+    };
+
+    let status_chip = row()
+        .px(9.0)
+        .py(4.0)
+        .gap(6.0)
+        .rounded_full()
+        .bg(t.secondary)
+        .items_center()
+        .test_id("engine-status-pill")
+        .child(div().size(6.5, 6.5).rounded_full().bg(dot_color))
+        .child(text(status_label).font_size(11.5).weight(500).color(t.muted_foreground));
+
+    let bar_h = if cfg!(target_os = "macos") { 48.0 } else { 44.0 };
+
+    row()
+        .w_full()
+        .h(bar_h)
+        .px(16.0)
+        .gap(16.0)
+        .items_center()
+        .bg(t.background)
+        .border_b(HAIRLINE, t.border)
+        .on_drag(|ev| {
+            if ev.phase == DragPhase::Start {
+                window_action(WindowAction::Drag);
+            }
+        })
+        .child(controls_spacer())
+        .child(
+            row()
+                .gap(8.0)
+                .items_center()
+                .pr(6.0)
+                .child(brand_mark(18.0))
+                .child(text("Syll").font_size(14.5).weight(650).tracking(-0.02)),
+        )
+        .child(nav_row)
+        .child(spacer())
+        .child(status_chip)
+        .child(theme_toggle().test_id("theme-toggle"))
+}
+
+fn warning_banner(app: &AppHandle, snap: &Snapshot) -> Option<Element> {
+    let msg = snap.warning.as_ref().or(snap.notice.as_ref())?;
+    let t = theme();
+    let app_c = app.clone();
+    Some(
+        row()
+            .w_full()
+            .px(14.0)
+            .py(10.0)
+            .gap(10.0)
+            .radius(8.0)
+            .bg(t.secondary)
+            .hairline(t.border)
+            .items_center()
+            .child(icon(Icon::Info).icon_size(15.0).color(t.muted_foreground))
+            .child(text(msg.clone()).font_size(12.5).color(t.foreground).grow(1.0))
+            .child(
+                button_ghost("Dismiss")
+                    .px(10.0)
+                    .py(4.0)
+                    .font_size(12.0)
+                    .on_click(move |_| app_c.send(Action::ClearWarning)),
+            ),
+    )
+}
+
+/// Shared clean section header.
+pub fn section_header(heading_text: &str, subtitle: &str) -> Element {
+    let t = theme();
+    col()
+        .gap(3.0)
+        .child(text(heading_text).font_size(15.0).weight(600).tracking(-0.015))
+        .when(!subtitle.is_empty(), |c| {
+            c.child(text(subtitle).font_size(12.5).color(t.muted_foreground))
+        })
+}
+
+/// Shared clean settings-style row with title + muted description left, control right.
+pub fn setting_row(title_text: &str, desc: &str, control: Element) -> Element {
+    let t = theme();
+    row()
+        .w_full()
+        .py(12.0)
+        .gap(16.0)
+        .items_center()
+        .border_b(HAIRLINE, t.border)
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(text(title_text).font_size(13.5).weight(500).color(t.foreground))
+                .when(!desc.is_empty(), |c| {
+                    c.child(text(desc).font_size(12.0).color(t.muted_foreground))
+                }),
+        )
+        .child(control)
+}

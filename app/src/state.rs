@@ -1,0 +1,216 @@
+//! Reactive UI state and controller command bridge.
+//! All signals live on the Velt UI thread; the controller thread publishes snapshots via an
+//! `Arc<Mutex<Snapshot>>` and calls `velt::prelude::wake_ui()` whenever state changes.
+use std::sync::{
+    atomic::{AtomicU32, Ordering},
+    mpsc::Sender,
+    Arc, Mutex,
+};
+use syll::data::{AiProvider, Entry, Replacement, SeenApp, Settings, Stats};
+use syll::supervisor::Phase;
+use velt::prelude::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Dictate,
+    History,
+    Stats,
+    Dictionary,
+    Ai,
+    Models,
+    Settings,
+}
+
+impl Page {
+    pub const ALL: &'static [(Page, &'static str, &'static str)] = &[
+        (Page::Dictate, "Dictate", "nav-dictate"),
+        (Page::History, "History", "nav-history"),
+        (Page::Stats, "Stats", "nav-stats"),
+        (Page::Dictionary, "Dictionary", "nav-dictionary"),
+        (Page::Ai, "AI", "nav-ai"),
+        (Page::Models, "Models", "nav-models"),
+        (Page::Settings, "Settings", "nav-settings"),
+    ];
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PillMode {
+    Hidden,
+    Listening,
+    Writing,
+    Polishing,
+    Done,
+    Notice,
+    Error,
+}
+
+#[derive(Clone, Debug)]
+pub struct PillState {
+    pub mode: PillMode,
+    /// Status text (e.g. target app name, "Copied", error reason).
+    pub label: String,
+    /// Live streaming transcript shown inside the pill while speaking.
+    pub live: String,
+    /// Whether the pill is driven by the interactive live demo preview.
+    pub demo: bool,
+    /// Seconds elapsed since recording started.
+    pub elapsed_secs: u32,
+}
+
+impl Default for PillState {
+    fn default() -> Self {
+        Self {
+            mode: PillMode::Hidden,
+            label: String::new(),
+            live: String::new(),
+            demo: false,
+            elapsed_secs: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelStatus {
+    pub id: String,
+    pub installed: bool,
+    pub active: bool,
+    pub downloading: bool,
+}
+
+/// Complete UI snapshot pushed from the controller thread.
+#[derive(Clone)]
+pub struct Snapshot {
+    pub data_root: String,
+    pub phase: Phase,
+    pub phase_detail: String,
+    pub download_progress: f32,
+    pub downloading_model: Option<String>,
+    pub recording: bool,
+    pub last_transcript: String,
+    pub last_raw: String,
+    pub last_app: String,
+    pub pill: PillState,
+    pub settings: Settings,
+    pub history: Vec<Entry>,
+    pub stats: Stats,
+    pub apps: Vec<SeenApp>,
+    pub microphones: Vec<String>,
+    pub models: Vec<ModelStatus>,
+    pub provider_has_key: Vec<(String, bool)>,
+    pub warning: Option<String>,
+    pub notice: Option<String>,
+    pub detected_local_providers: Vec<(String, String)>,
+}
+
+impl Default for Snapshot {
+    fn default() -> Self {
+        let settings = Settings::default();
+        let models = syll::data::MODELS
+            .iter()
+            .map(|m| ModelStatus {
+                id: m.id.into(),
+                installed: false,
+                active: m.id == settings.model,
+                downloading: false,
+            })
+            .collect();
+        Self {
+            data_root: syll::data::default_data_dir().display().to_string(),
+            phase: Phase::Setup,
+            phase_detail: String::new(),
+            download_progress: -1.0,
+            downloading_model: None,
+            recording: false,
+            last_transcript: String::new(),
+            last_raw: String::new(),
+            last_app: String::new(),
+            pill: PillState::default(),
+            settings,
+            history: Vec::new(),
+            stats: Stats::default(),
+            apps: Vec::new(),
+            microphones: Vec::new(),
+            models,
+            provider_has_key: Vec::new(),
+            warning: None,
+            notice: None,
+            detected_local_providers: Vec::new(),
+        }
+    }
+}
+
+/// Actions sent from the Velt UI / tray / global shortcut to the controller thread.
+pub enum Action {
+    ToggleDictation,
+    StartDictation,
+    StopDictation,
+    CancelDictation,
+    /// Runs an interactive live-transcription preview in the pill (so users can see the
+    /// streaming crimson pill immediately, even before downloading a voice model).
+    StartDemoPill,
+    StopDemoPill,
+    /// Download and activate a voice model.
+    DownloadModel(String),
+    SelectModel(String),
+    DeleteModel(String),
+    /// Settings mutations.
+    UpdateSettings(Box<Settings>),
+    SetShortcut(String),
+    RefreshMicrophones,
+    /// Dictionary / Vocabulary.
+    AddWord(String),
+    RemoveWord(String),
+    AddReplacement(Replacement),
+    RemoveReplacement(String),
+    ForgetLearned { from: String, to: String },
+    /// History.
+    CorrectHistory { at: String, old: String, updated: String },
+    DeleteHistory(usize),
+    ClearHistory,
+    ResetStats,
+    /// AI editing providers & keys.
+    SaveProvider { provider: AiProvider, api_key: Option<String> },
+    DeleteProvider(String),
+    ScanLocalProviders,
+    /// Onboarding.
+    FinishOnboarding,
+    /// Dismiss top banner.
+    ClearWarning,
+    /// Clean shutdown.
+    Quit,
+}
+
+/// Shared handle cloned into views and handlers.
+#[derive(Clone)]
+pub struct AppHandle {
+    pub tx: Sender<Action>,
+    pub shared: Arc<Mutex<Snapshot>>,
+    pub audio_level: Arc<AtomicU32>,
+    pub snapshot: Signal<Snapshot>,
+    pub page: Signal<Page>,
+    pub pill_window: Signal<Option<WindowHandle>>,
+}
+
+impl AppHandle {
+    pub fn send(&self, action: Action) {
+        let _ = self.tx.send(action);
+    }
+
+    pub fn level(&self) -> f32 {
+        f32::from_bits(self.audio_level.load(Ordering::Relaxed))
+    }
+
+    /// Synchronizes the latest snapshot published by the controller thread into the Velt Signal.
+    pub fn sync_from_shared(&self) {
+        if let Ok(latest) = self.shared.lock() {
+            self.snapshot.set(latest.clone());
+        }
+    }
+
+    /// Mutates a copy of current settings and sends `Action::UpdateSettings`.
+    pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
+        let mut s = self.snapshot.with(|snap| snap.settings.clone());
+        f(&mut s);
+        self.send(Action::UpdateSettings(Box::new(s)));
+    }
+}

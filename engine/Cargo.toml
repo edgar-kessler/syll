@@ -1,26 +1,26 @@
 [package]
-name = "vorto-engine"
+name = "syll-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Vorto's voice engine: local speech recognition in its own process."
+description = "Syll's voice engine: local speech recognition in its own process."
 
 [[bin]]
-name = "vorto-engine"
+name = "syll-engine"
 path = "src/main.rs"
 
 [features]
 default = ["parakeet"]
 # NVIDIA Parakeet through ONNX Runtime, on the processor.
 parakeet = ["dep:ort"]
-# Whisper on the graphics card. Needs the Vulkan SDK to build. Releases ship this build as
-# vorto-engine-gpu.exe (without Parakeet) next to the processor engine: whisper.cpp's Vulkan
-# backend needs the Vulkan loader even to run on the processor.
+# Whisper on the graphics card via Vulkan (Windows/Linux).
 vulkan = ["whisper-rs/vulkan"]
+# Whisper on Apple Silicon GPU via Metal (macOS).
+metal = ["whisper-rs/metal"]
 
 [dependencies]
-vorto = { path = ".." }
+syll = { path = ".." }
 anyhow = "1"
 serde_json = "1"
 hound = "3.5"
@@ -29,6 +29,14 @@ native-tls = "0.2"
 ureq = { version = "2.12", default-features = false, features = ["native-tls"] }
 whisper-rs = { version = "0.16", features = ["raw-api"] }
 ort = { version = "=2.0.0-rc.13", default-features = false, features = ["std", "download-binaries", "tls-native", "api-27"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+whisper-rs = { version = "0.16", features = ["raw-api", "metal"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = [
     "Win32_Foundation",
     "Win32_Networking_WinHttp",

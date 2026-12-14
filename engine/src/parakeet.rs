@@ -6,11 +6,11 @@ use anyhow::{bail, Context, Result};
 use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Value;
 use std::{collections::HashMap, path::Path};
-use vorto::provider::{
+use syll::provider::{
     check_transfer, AudioRequest, Cancellation, ProcessingLocation, ProviderInfo, Transcript,
     TranscriptionProvider,
 };
-use vorto::vocab::{self, Term};
+use syll::vocab::{self, Term};
 
 /// Guards against a decoder that keeps emitting tokens on one frame.
 const MAX_TOKENS_PER_FRAME: usize = 10;
@@ -90,7 +90,11 @@ impl Parakeet {
             .position(|t| t == "<blk>")
             .unwrap_or(vocab.len() - 1);
         // Exports name the encoder differently.
-        let encoder = ["encoder-model.int8.onnx", "encoder.int8.onnx"]
+        let encoder = [
+            "encoder-model.int8.onnx",
+            "encoder-model.int4.onnx",
+            "encoder.int8.onnx",
+        ]
             .map(|name| dir.join(name))
             .into_iter()
             .find(|path| path.exists())

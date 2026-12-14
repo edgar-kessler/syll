@@ -4,10 +4,16 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 /// The engine executable, next to the app's own: Parakeet, and Whisper on the processor.
-pub const ENGINE_EXE: &str = "vorto-engine.exe";
-/// Whisper on the graphics card. whisper.cpp's Vulkan backend loads the Vulkan loader even to
-/// run on the processor, so this engine only runs where a graphics driver installed it.
-pub const GPU_ENGINE_EXE: &str = "vorto-engine-gpu.exe";
+#[cfg(windows)]
+pub const ENGINE_EXE: &str = "syll-engine.exe";
+#[cfg(not(windows))]
+pub const ENGINE_EXE: &str = "syll-engine";
+
+/// Whisper on the graphics card (Windows Vulkan build).
+#[cfg(windows)]
+pub const GPU_ENGINE_EXE: &str = "syll-engine-gpu.exe";
+#[cfg(not(windows))]
+pub const GPU_ENGINE_EXE: &str = "syll-engine-gpu";
 
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(tag = "op", rename_all = "snake_case")]
@@ -44,6 +50,7 @@ pub enum Command {
     },
 }
 pub use crate::vocab::Term;
+
 fn default_gpu() -> bool {
     true
 }

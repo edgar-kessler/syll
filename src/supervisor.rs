@@ -80,14 +80,46 @@ pub fn processor_supported() -> bool {
     }
 }
 
-/// The graphics card engine is installed, and this PC has the Vulkan loader it needs.
+/// The graphics card engine is installed, and on Windows the Vulkan loader is present.
 pub fn gpu_engine_available() -> bool {
-    let installed =
-        std::env::current_exe().is_ok_and(|exe| exe.with_file_name(GPU_ENGINE_EXE).is_file());
-    let loader = std::env::var_os("SystemRoot")
-        .map(std::path::PathBuf::from)
-        .is_some_and(|windows| windows.join("System32").join("vulkan-1.dll").is_file());
-    installed && loader
+    let installed = find_engine(true).is_some();
+    #[cfg(windows)]
+    {
+        let loader = std::env::var_os("SystemRoot")
+            .map(std::path::PathBuf::from)
+            .is_some_and(|windows| windows.join("System32").join("vulkan-1.dll").is_file());
+        installed && loader
+    }
+    #[cfg(not(windows))]
+    {
+        installed
+    }
+}
+
+/// Locates the voice engine executable next to the running binary (or in sibling build folders).
+pub fn find_engine(gpu: bool) -> Option<std::path::PathBuf> {
+    let name = if gpu { GPU_ENGINE_EXE } else { ENGINE_EXE };
+    let exe = std::env::current_exe().ok()?;
+    let direct = exe.with_file_name(name);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    // Inside a macOS .app bundle (`Contents/MacOS/syll`), check `Contents/MacOS/syll-engine`
+    // and `Contents/Helpers/syll-engine`.
+    if let Some(macos) = exe.parent() {
+        let helper = macos.join("../Helpers").join(name);
+        if helper.is_file() {
+            return Some(helper);
+        }
+        // In Cargo `target/debug/deps` during tests or dev runs.
+        if let Some(parent) = macos.parent() {
+            let sibling = parent.join(name);
+            if sibling.is_file() {
+                return Some(sibling);
+            }
+        }
+    }
+    None
 }
 
 /// Engines belong to a job that Windows ends together with the app, however the app ends: a
@@ -127,15 +159,12 @@ impl Supervisor {
     pub fn launch(&mut self, root: &std::path::Path, gpu: bool) -> Result<()> {
         self.stop();
         if !processor_supported() {
-            bail!("This PC's processor isn't supported yet. Vorto needs a processor with AVX2, which most PCs made since 2015 have.");
+            bail!("This processor isn't supported yet. Syll needs a processor with AVX2 on x86_64, or Apple Silicon / ARM64.");
         }
-        let exe =
-            std::env::current_exe()?.with_file_name(if gpu { GPU_ENGINE_EXE } else { ENGINE_EXE });
-        if !exe.is_file() {
-            bail!("The voice engine is missing. Reinstall Vorto.");
-        }
+        let exe = find_engine(gpu)
+            .context("The voice engine (`syll-engine`) is missing. Build or reinstall Syll.")?;
         let path = root.join("engine.log");
-        // Keep the file small like vorto.log: start fresh when it grows past 1 MB.
+        // Keep the file small like syll.log: start fresh when it grows past 1 MB.
         // Safe to truncate because stop() has already waited for the previous worker.
         let fresh = path.metadata().is_ok_and(|m| m.len() > 1_000_000);
         let log = std::fs::OpenOptions::new()

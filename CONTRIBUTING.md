@@ -1,24 +1,24 @@
-# Contributing to Vorto
+# Contributing to Syll
 
-Thanks for helping. Bug reports, testing on hardware the maintainer doesn't have, fixes and ideas all make Vorto better.
+Thanks for helping. Bug reports, testing on hardware the maintainer doesn't have, fixes and ideas all make Syll better.
 
 By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md). Security issues go through private reporting, not public issues: see [SECURITY.md](SECURITY.md).
 
 ## Before you start
 
-- **Bugs:** [open an issue](https://github.com/edgar-kessler/vorto/issues/new/choose) with the bug report form. The logs and hardware details it asks for usually decide whether a problem can be fixed.
+- **Bugs:** [open an issue](https://github.com/edgar-kessler/syll/issues/new/choose) with the bug report form. The logs and hardware details it asks for usually decide whether a problem can be fixed.
 - **Small fixes** (typos, clear bugs, docs): send a pull request.
 - **Larger changes** (new features, new voice models, changes to how text is inserted): open an issue first, so we can agree on the approach before you spend time on it.
 
-Every change keeps Vorto's promises: audio and text stay on the PC, there's no account and no telemetry, and transcripts are never logged. The network is only for voice model downloads and update checks.
+Every change keeps Syll's promises: audio and text stay on the PC, there's no account and no telemetry, and transcripts are never logged. The network is only for voice model downloads and update checks.
 
 ## Repository layout
 
 | Path | What's there |
 |---|---|
-| `src/` | The `vorto` library: recording, settings and history, the voice model catalog, the engine protocol and supervisor |
-| `engine/` | `vorto-engine`, the recognition process: Parakeet through ONNX Runtime, Whisper through whisper.cpp, model downloads |
-| `app/` | `vorto-app`, the Tauri 2 desktop app: shortcut hooks, text insertion, windows, tray, updates |
+| `src/` | The `syll` library: recording, settings and history, the voice model catalog, the engine protocol and supervisor |
+| `engine/` | `syll-engine`, the recognition process: Parakeet through ONNX Runtime, Whisper through whisper.cpp, model downloads |
+| `app/` | `syll-app`, the Tauri 2 desktop app: shortcut hooks, text insertion, windows, tray, updates |
 | `ui/` | The interface, Svelte 5 and Vite, rendered in WebView2 |
 | `site/` | The landing page, published with GitHub Pages |
 | `scripts/` | Build, benchmark and third-party notice scripts |
@@ -53,7 +53,7 @@ The app embeds the built UI from `ui\dist`, so build it before `cargo test`. `ca
 scripts\build.cmd
 ```
 
-This builds the UI, then both voice engines and the app in release mode. The result lands in `C:\vt\release`: `vorto.exe`, `vorto-engine.exe` and `vorto-engine-gpu.exe` (Whisper on the graphics card, built with the `vulkan` feature in `C:\vtg`). Set `VORTO_TARGET` and `VORTO_GPU_TARGET` to use other target folders. Keep their paths short: whisper.cpp's Vulkan shader build otherwise runs into Windows' 260-character path limit.
+This builds the UI, then both voice engines and the app in release mode. The result lands in `C:\vt\release`: `syll.exe`, `syll-engine.exe` and `syll-engine-gpu.exe` (Whisper on the graphics card, built with the `vulkan` feature in `C:\vtg`). Set `VORTO_TARGET` and `VORTO_GPU_TARGET` to use other target folders. Keep their paths short: whisper.cpp's Vulkan shader build otherwise runs into Windows' 260-character path limit.
 
 - `scripts\build.cmd --cpu` leaves out the graphics card engine, so it doesn't need the Vulkan SDK.
 - `scripts\build.cmd --installer` builds the NSIS installer into `target\release\bundle\nsis\`. With `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` set, it also writes the update signature (`.sig`).
@@ -73,8 +73,8 @@ Open the address Vite prints. URL parameters listed at the top of `mock.js` show
 To try the UI inside the real app, keep the Vite server running on port 5173 and start the app without the embedded UI:
 
 ```bat
-cargo build -p vorto-engine
-cargo run -p vorto-app --no-default-features
+cargo build -p syll-engine
+cargo run -p syll-app --no-default-features
 ```
 
 This build loads its interface from the Vite server. It's for development only: never distribute it.
@@ -106,7 +106,7 @@ cargo test --workspace
 - User-facing text is English, short and concrete. Use contractions. Say "speak" and "voice model".
 - Add a line to the `Unreleased` section of [CHANGELOG.md](CHANGELOG.md) for changes people will notice.
 
-Contributions are released under the [MIT License](LICENSE), like the rest of Vorto.
+Contributions are released under the [MIT License](LICENSE), like the rest of Syll.
 
 ## Releases
 
@@ -117,4 +117,4 @@ For maintainers:
 3. Move the `Unreleased` entries in `CHANGELOG.md` under the new version.
 4. Commit the version bump together with both lock files and the changelog, then push a tag `vX.Y.Z`.
 
-The tag runs `.github/workflows/release.yml` in two jobs. The `build` job has read-only access and no secrets: it runs the tests, builds the installer and uploads it as a workflow artifact. The `release` job then signs the installer with the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, writes `latest.json` and publishes `Vorto_X.Y.Z_x64-setup.exe`, `Vorto-Setup.exe`, the `.sig` signature and `latest.json`, which installed copies of Vorto check for updates. Keeping the two apart means the build and its dependencies never see the signing key or get write access to the repository.
+The tag runs `.github/workflows/release.yml` in two jobs. The `build` job has read-only access and no secrets: it runs the tests, builds the installer and uploads it as a workflow artifact. The `release` job then signs the installer with the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, writes `latest.json` and publishes `Syll_X.Y.Z_x64-setup.exe`, `Syll-Setup.exe`, the `.sig` signature and `latest.json`, which installed copies of Syll check for updates. Keeping the two apart means the build and its dependencies never see the signing key or get write access to the repository.

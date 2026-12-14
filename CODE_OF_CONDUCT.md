@@ -60,9 +60,9 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported privately to the community leaders responsible for enforcement. For
-Vorto, that's the maintainer, [@edgar-kessler](https://github.com/edgar-kessler).
+Syll, that's the maintainer, [@edgar-kessler](https://github.com/edgar-kessler).
 To report, use GitHub's private reporting on this repository: open the
-[Security tab](https://github.com/edgar-kessler/vorto/security), select
+[Security tab](https://github.com/edgar-kessler/syll/security), select
 **Report a vulnerability**, and start the title with "Conduct:". Only you and
 the maintainer can see the report.
 

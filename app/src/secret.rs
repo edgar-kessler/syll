@@ -1,75 +1,37 @@
-//! API keys for AI providers live in Windows Credential Manager, encrypted for this Windows
-//! account, never in settings.json.
-use windows_sys::Win32::{
-    Foundation::FILETIME,
-    Security::Credentials::{
-        CredDeleteW, CredFree, CredReadW, CredWriteW, CREDENTIALW, CRED_PERSIST_LOCAL_MACHINE,
-        CRED_TYPE_GENERIC,
-    },
-};
+//! API key storage backed by the OS keychain via `velt::secrets`
+//! (macOS Keychain, Windows Credential Manager, Linux Secret Service).
+use anyhow::Result;
 
-fn target(provider: &str) -> Vec<u16> {
-    format!("Vorto/ai/{provider}")
-        .encode_utf16()
-        .chain(Some(0))
-        .collect()
+const SERVICE: &str = syll::data::APP_ID;
+
+fn account(provider_id: &str) -> String {
+    format!("ai/{provider_id}")
 }
 
-pub fn read(provider: &str) -> Option<String> {
-    let name = target(provider);
-    unsafe {
-        let mut found: *mut CREDENTIALW = std::ptr::null_mut();
-        if CredReadW(name.as_ptr(), CRED_TYPE_GENERIC, 0, &mut found) == 0 || found.is_null() {
-            return None;
-        }
-        let credential = &*found;
-        // An empty credential has no blob at all.
-        let key = if credential.CredentialBlob.is_null() || credential.CredentialBlobSize == 0 {
-            None
-        } else {
-            let bytes = std::slice::from_raw_parts(
-                credential.CredentialBlob,
-                credential.CredentialBlobSize as usize,
-            );
-            String::from_utf8(bytes.to_vec()).ok()
-        };
-        CredFree(found as *const _);
-        key.filter(|k| !k.is_empty())
+pub fn read(provider_id: &str) -> Option<String> {
+    if provider_id.trim().is_empty() {
+        return None;
     }
+    velt::secrets::get(SERVICE, &account(provider_id))
+        .ok()
+        .flatten()
+        .filter(|s| !s.is_empty())
 }
 
-/// Stores the key, or removes it when `key` is empty.
-pub fn write(provider: &str, key: &str) -> bool {
-    let name = target(provider);
-    let key = key.trim();
-    unsafe {
-        if key.is_empty() {
-            CredDeleteW(name.as_ptr(), CRED_TYPE_GENERIC, 0);
-            return true;
-        }
-        let mut blob = key.as_bytes().to_vec();
-        let mut user: Vec<u16> = "Vorto".encode_utf16().chain(Some(0)).collect();
-        let credential = CREDENTIALW {
-            Flags: 0,
-            Type: CRED_TYPE_GENERIC,
-            TargetName: name.as_ptr() as *mut u16,
-            Comment: std::ptr::null_mut(),
-            LastWritten: FILETIME {
-                dwLowDateTime: 0,
-                dwHighDateTime: 0,
-            },
-            CredentialBlobSize: blob.len() as u32,
-            CredentialBlob: blob.as_mut_ptr(),
-            Persist: CRED_PERSIST_LOCAL_MACHINE,
-            AttributeCount: 0,
-            Attributes: std::ptr::null_mut(),
-            TargetAlias: std::ptr::null_mut(),
-            UserName: user.as_mut_ptr(),
-        };
-        CredWriteW(&credential, 0) != 0
+pub fn write(provider_id: &str, value: &str) -> Result<()> {
+    let value = value.trim();
+    if value.is_empty() {
+        return delete(provider_id);
     }
+    velt::secrets::set(SERVICE, &account(provider_id), value)
+        .map_err(|e| anyhow::anyhow!("Couldn't save API key in keychain: {e}"))
 }
 
-pub fn remove(provider: &str) {
-    write(provider, "");
+pub fn delete(provider_id: &str) -> Result<()> {
+    let _ = velt::secrets::delete(SERVICE, &account(provider_id));
+    Ok(())
+}
+
+pub fn exists(provider_id: &str) -> bool {
+    read(provider_id).is_some()
 }

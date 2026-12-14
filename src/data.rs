@@ -45,50 +45,41 @@ pub struct Model {
 /// Recommended in the app.
 pub const DEFAULT_MODEL: &str = "parakeet-ultra";
 
-/// Tauri's bundle identifier. The installer's "delete app data" option removes this folder in
-/// %LOCALAPPDATA%, and WebView2 keeps its profile in it too.
-pub const APP_ID: &str = "app.vorto.desktop";
+/// Reverse-DNS application identifier used for data folders, single-instance locks, and bundles.
+pub const APP_ID: &str = "de.edgarkessler.syll";
+
+/// Cross-platform default data directory for Syll.
+pub fn default_data_dir() -> PathBuf {
+    if let Some(dir) = std::env::var_os("SYLL_DATA_DIR") {
+        return PathBuf::from(dir);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home)
+                .join("Library/Application Support")
+                .join(APP_ID);
+        }
+    }
+    #[cfg(windows)]
+    {
+        if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+            return PathBuf::from(local).join(APP_ID);
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        if let Some(xdg) = std::env::var_os("XDG_DATA_HOME") {
+            return PathBuf::from(xdg).join(APP_ID);
+        }
+        if let Some(home) = std::env::var_os("HOME") {
+            return PathBuf::from(home).join(".local/share").join(APP_ID);
+        }
+    }
+    PathBuf::from(".").join(APP_ID)
+}
 
 pub const MODELS: &[Model] = &[
-    Model {
-        id: "parakeet-v3",
-        name: "Parakeet v3",
-        family: Family::Parakeet,
-        repo: "istupakov/parakeet-tdt-0.6b-v3-onnx",
-        revision: "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
-        files: &[
-            ModelFile {
-                name: "encoder-model.int8.onnx",
-                size: 652_183_999,
-                sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
-                from: None,
-            },
-            ModelFile {
-                name: "decoder_joint-model.int8.onnx",
-                size: 18_202_004,
-                sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
-                from: None,
-            },
-            ModelFile {
-                name: "nemo128.onnx",
-                size: 139_764,
-                sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
-                from: None,
-            },
-            ModelFile {
-                name: "vocab.txt",
-                size: 93_939,
-                sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-                from: None,
-            },
-        ],
-        languages: "25 European languages",
-        download_mb: 670,
-        memory_mb: 900,
-        speed: 5,
-        accuracy: 4,
-        hardware: "Fast on any modern processor",
-    },
     Model {
         id: "parakeet-ultra",
         name: "Parakeet Ultra",
@@ -130,14 +121,52 @@ pub const MODELS: &[Model] = &[
         memory_mb: 900,
         speed: 5,
         accuracy: 5,
-        hardware: "Fast on any modern processor",
+        hardware: "Fast on any modern CPU",
+    },
+    Model {
+        id: "parakeet-v3-int4",
+        name: "Parakeet v3 Compact",
+        family: Family::Parakeet,
+        // INT4 quantized Parakeet TDT 0.6B v3 encoder: ~40% smaller download and lower RAM.
+        repo: "efederici/parakeet-tdt-0.6b-v3-onnx-int4",
+        revision: "9828da0021d81df726b3d5ddb2d6d04354942749",
+        files: &[
+            ModelFile {
+                name: "encoder-model.int4.onnx",
+                size: 390_929_172,
+                sha256: "df4f1e5ff7a3af4e9d4b7078055164b11005e5d8a4c100e67f583c23975f7a31",
+                from: None,
+            },
+            ModelFile {
+                name: "decoder_joint-model.int8.onnx",
+                size: 18_202_004,
+                sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
+                from: None,
+            },
+            ModelFile {
+                name: "nemo128.onnx",
+                size: 139_764,
+                sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
+                from: None,
+            },
+            ModelFile {
+                name: "vocab.txt",
+                size: 93_939,
+                sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+                from: None,
+            },
+        ],
+        languages: "25 European languages",
+        download_mb: 409,
+        memory_mb: 580,
+        speed: 5,
+        accuracy: 4,
+        hardware: "Light & fast on any CPU",
     },
     Model {
         id: "parakeet-en",
         name: "Parakeet English",
         family: Family::Parakeet,
-        // NVIDIA Parakeet TDT 0.6B v2. In a comparison on 2026-11-02 it also beat Parakeet Unified
-        // EN on what dictation needs: Unified dropped full stops and wrote "10.30" for 10:30.
         repo: "istupakov/parakeet-tdt-0.6b-v2-onnx",
         revision: "0bbb45a3365852604aef28b538a8f066f4ccaa85",
         files: &[
@@ -171,15 +200,12 @@ pub const MODELS: &[Model] = &[
         memory_mb: 900,
         speed: 5,
         accuracy: 5,
-        hardware: "Fast on any modern processor",
+        hardware: "Fast on any modern CPU",
     },
     Model {
         id: "parakeet-de",
         name: "Parakeet Deutsch",
         family: Family::Parakeet,
-        // primeLine's German fine-tune of Parakeet v3, as ONNX. No one export has all the parts
-        // this engine runs: OpenVoiceOS's has the joined decoder, but its encoder only gives
-        // blanks (also in onnx-asr, checked 2026-11-02), and this one has a working encoder.
         repo: "flozen1981/parakeet-primeline-onnx",
         revision: "d548e25b9bfe559aa274f361892dc4ed5d64743a",
         files: &[
@@ -204,7 +230,6 @@ pub const MODELS: &[Model] = &[
                     "411093fba73540a11c451841a8e7922c13b0fb00",
                 )),
             },
-            // The fine-tune didn't change the audio features, and its export leaves them out.
             ModelFile {
                 name: "nemo128.onnx",
                 size: 139_764,
@@ -229,11 +254,127 @@ pub const MODELS: &[Model] = &[
         memory_mb: 900,
         speed: 5,
         accuracy: 5,
-        hardware: "Fast on any modern processor",
+        hardware: "Fast on any modern CPU",
+    },
+    Model {
+        id: "parakeet-v3",
+        name: "Parakeet v3",
+        family: Family::Parakeet,
+        repo: "istupakov/parakeet-tdt-0.6b-v3-onnx",
+        revision: "8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce",
+        files: &[
+            ModelFile {
+                name: "encoder-model.int8.onnx",
+                size: 652_183_999,
+                sha256: "6139d2fa7e1b086097b277c7149725edbab89cc7c7ae64b23c741be4055aff09",
+                from: None,
+            },
+            ModelFile {
+                name: "decoder_joint-model.int8.onnx",
+                size: 18_202_004,
+                sha256: "eea7483ee3d1a30375daedc8ed83e3960c91b098812127a0d99d1c8977667a70",
+                from: None,
+            },
+            ModelFile {
+                name: "nemo128.onnx",
+                size: 139_764,
+                sha256: "a9fde1486ebfcc08f328d75ad4610c67835fea58c73ba57e3209a6f6cf019e9f",
+                from: None,
+            },
+            ModelFile {
+                name: "vocab.txt",
+                size: 93_939,
+                sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+                from: None,
+            },
+        ],
+        languages: "25 European languages",
+        download_mb: 670,
+        memory_mb: 900,
+        speed: 5,
+        accuracy: 4,
+        hardware: "Fast on any modern CPU",
+    },
+    Model {
+        id: "whisper-turbo-q8",
+        name: "Whisper Turbo Q8",
+        family: Family::Whisper,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        files: &[ModelFile {
+            name: "ggml-large-v3-turbo-q8_0.bin",
+            size: 874_188_075,
+            sha256: "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1",
+            from: None,
+        }],
+        languages: "99 languages",
+        download_mb: 874,
+        memory_mb: 1350,
+        speed: 4,
+        accuracy: 5,
+        hardware: "Apple Silicon Metal / GPU",
+    },
+    Model {
+        id: "whisper-turbo-de",
+        name: "Whisper Turbo Deutsch",
+        family: Family::Whisper,
+        // primeLine German fine-tune of Whisper Large v3 Turbo (GGML Q5_0).
+        repo: "cstr/whisper-large-v3-turbo-german-ggml",
+        revision: "d9431a78952938533dc46e75395a9b0b7237fa69",
+        files: &[ModelFile {
+            name: "ggml-model-q5_0.bin",
+            size: 574_041_195,
+            sha256: "15e92e3db0993c52fffa781513eec9253475331c1be808f8fb409285c9d9d030",
+            from: None,
+        }],
+        languages: "German",
+        download_mb: 574,
+        memory_mb: 1100,
+        speed: 4,
+        accuracy: 5,
+        hardware: "Apple Silicon Metal / GPU",
+    },
+    Model {
+        id: "distil-whisper-v3.5",
+        name: "Distil-Whisper Large v3.5",
+        family: Family::Whisper,
+        repo: "distil-whisper/distil-large-v3.5-ggml",
+        revision: "960ecb5c2ecfba3ebb9ebe485c1032ec266cf436",
+        files: &[ModelFile {
+            name: "ggml-model.bin",
+            size: 1_519_521_155,
+            sha256: "ec2498919b498c5f6b00041adb45650124b3cd9f26f545fffa8f5d11c28dcf26",
+            from: None,
+        }],
+        languages: "English",
+        download_mb: 1520,
+        memory_mb: 1950,
+        speed: 4,
+        accuracy: 5,
+        hardware: "Apple Silicon Metal / GPU",
+    },
+    Model {
+        id: "whisper-large-v3",
+        name: "Whisper Large v3",
+        family: Family::Whisper,
+        repo: "ggerganov/whisper.cpp",
+        revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
+        files: &[ModelFile {
+            name: "ggml-large-v3-q5_0.bin",
+            size: 1_081_140_203,
+            sha256: "d75795ecff3f83b5faa89d1900604ad8c780abd5739fae406de19f23ecd98ad1",
+            from: None,
+        }],
+        languages: "99 languages",
+        download_mb: 1081,
+        memory_mb: 1850,
+        speed: 2,
+        accuracy: 5,
+        hardware: "Apple Silicon Metal / GPU",
     },
     Model {
         id: "whisper-turbo",
-        name: "Whisper Turbo",
+        name: "Whisper Turbo Q5",
         family: Family::Whisper,
         repo: "ggerganov/whisper.cpp",
         revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
@@ -246,28 +387,28 @@ pub const MODELS: &[Model] = &[
         languages: "99 languages",
         download_mb: 574,
         memory_mb: 1100,
-        speed: 2,
+        speed: 3,
         accuracy: 5,
-        hardware: "Needs a graphics card",
+        hardware: "Apple Silicon Metal / GPU",
     },
     Model {
-        id: "whisper-small",
-        name: "Whisper Small",
+        id: "whisper-small-q5",
+        name: "Whisper Small Q5",
         family: Family::Whisper,
         repo: "ggerganov/whisper.cpp",
         revision: "5359861c739e955e79d9a303bcbc70fb988958b1",
         files: &[ModelFile {
-            name: "ggml-small.bin",
-            size: 487_601_967,
-            sha256: "1be3a9b2063867b937e64e2ec7483364a79917e157fa98c5d94b5c1fffea987b",
+            name: "ggml-small-q5_1.bin",
+            size: 190_085_487,
+            sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
             from: None,
         }],
         languages: "99 languages",
-        download_mb: 488,
-        memory_mb: 850,
-        speed: 3,
+        download_mb: 190,
+        memory_mb: 480,
+        speed: 4,
         accuracy: 4,
-        hardware: "Graphics card recommended",
+        hardware: "Compact on any CPU",
     },
     Model {
         id: "whisper-base",
@@ -286,7 +427,7 @@ pub const MODELS: &[Model] = &[
         memory_mb: 400,
         speed: 4,
         accuracy: 3,
-        hardware: "Light on any processor",
+        hardware: "Lightest on any CPU",
     },
 ];
 
@@ -301,8 +442,10 @@ pub struct Settings {
     pub model: String,
     pub language: String,
     pub microphone: String,
-    /// Virtual-key codes that must all be held; mouse buttons use VK 0x04 to 0x06.
+    /// Virtual-key codes (for Windows hooks / CLI compat).
     pub hotkey: Vec<u32>,
+    /// Cross-platform global shortcut accelerator (e.g. "Alt+Space" or "CmdOrCtrl+Shift+Space").
+    pub shortcut: String,
     pub toggle: bool,
     pub idle_minutes: u64,
     /// Insert the text into the app that was focused when dictation began.
@@ -321,7 +464,7 @@ pub struct Settings {
     pub overlay: bool,
     /// Look for new versions and download them in the background.
     pub auto_update: bool,
-    /// Start with Windows, as last chosen in Vorto. Windows' own list decides whether it runs.
+    /// Launch at login, as last chosen in Syll.
     pub autostart: bool,
     /// A short glow over the words just inserted, where the app can say where they are.
     pub highlight: bool,
@@ -332,7 +475,7 @@ pub struct Settings {
     pub dismissed: Vec<String>,
     /// Learn from the words the user corrects, in History or right after a dictation.
     pub learn: bool,
-    /// What Vorto heard and what the user wanted instead, newest last.
+    /// What Syll heard and what the user wanted instead, newest last.
     pub learned: Vec<Learned>,
     /// Applied to every dictation, before AI editing.
     pub replacements: Vec<Replacement>,
@@ -354,7 +497,7 @@ pub struct Replacement {
     pub from: String,
     pub to: String,
 }
-/// A correction the user made: Vorto wrote `from`, the user wanted `to`.
+/// A correction the user made: Syll wrote `from`, the user wanted `to`.
 #[derive(Clone, Serialize, Deserialize, Default, PartialEq, Debug)]
 #[serde(default)]
 pub struct Learned {
@@ -383,7 +526,7 @@ impl Shortcuts {
     }
 }
 
-/// A way of editing a dictation that Vorto ships. Users turn presets on, pick their apps and
+/// A way of editing a dictation that Syll ships. Users turn presets on, pick their apps and
 /// add to the instructions, but don't create their own.
 pub struct Preset {
     pub id: &'static str,
@@ -576,13 +719,14 @@ impl Default for Settings {
             language: "auto".into(),
             microphone: String::new(),
             hotkey: vec![VK_RCONTROL],
-            toggle: false,
+            shortcut: default_shortcut().into(),
+            toggle: true,
             idle_minutes: 0,
             paste: true,
             method: "paste".into(),
             append_space: false,
             live_preview: true,
-            hud_position: "top".into(),
+            hud_position: "bottom".into(),
             onboarded: false,
             history: true,
             restore_clipboard: true,
@@ -619,8 +763,11 @@ impl Settings {
         {
             self.hotkey = vec![VK_RCONTROL];
         }
+        if self.shortcut.trim().is_empty() {
+            self.shortcut = default_shortcut().into();
+        }
         if !["top", "bottom"].contains(&self.hud_position.as_str()) {
-            self.hud_position = "top".into();
+            self.hud_position = "bottom".into();
         }
         if !["system", "light", "dark"].contains(&self.theme.as_str()) {
             self.theme = "system".into();
@@ -720,6 +867,10 @@ impl Settings {
 }
 pub const VK_RCONTROL: u32 = 0xA3;
 
+pub fn default_shortcut() -> &'static str {
+    "Alt+Space"
+}
+
 /// In combinations either side of a modifier works, and keys read Ctrl, Alt, Shift, Win, key.
 /// A single modifier such as Right Ctrl keeps its side.
 pub fn normalize_hotkey(keys: &mut Vec<u32>) {
@@ -752,7 +903,7 @@ pub fn normalize_hotkey(keys: &mut Vec<u32>) {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Entry {
     pub text: String,
-    /// The app the text went into; empty for dictations kept in Vorto.
+    /// The app the text went into; empty for dictations kept in Syll.
     #[serde(default)]
     pub app: String,
     pub at: String,
@@ -785,7 +936,7 @@ impl Tally {
 pub struct Stats {
     /// By local date, "2026-09-22".
     pub days: std::collections::BTreeMap<String, Tally>,
-    /// By app name; dictations kept in Vorto count as "Vorto".
+    /// By app name; dictations kept in Syll count as "Syll".
     pub apps: std::collections::BTreeMap<String, Tally>,
     /// When counting began, "2026-09-22".
     pub since: String,
@@ -797,7 +948,7 @@ impl Stats {
             self.since = today.clone();
         }
         self.days.entry(today).or_default().add(words, seconds);
-        let app = if app.is_empty() { "Vorto" } else { app };
+        let app = if app.is_empty() { "Syll" } else { app };
         self.apps
             .entry(app.to_string())
             .or_default()
@@ -836,12 +987,7 @@ pub struct Store {
 }
 impl Store {
     pub fn open() -> Result<Self> {
-        let root = std::env::var_os("VORTO_DATA_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_else(|| ".".into()))
-                    .join(APP_ID)
-            });
+        let root = default_data_dir();
         fs::create_dir_all(root.join("models"))?;
         let path = root.join("settings.json");
         let fresh = !path.exists();
@@ -854,7 +1000,7 @@ impl Store {
                 Err(_) => (
                     Settings::default(),
                     Some(
-                        "Your saved preferences couldn't be read, so Vorto uses its defaults."
+                        "Your saved preferences couldn't be read, so Syll uses its defaults."
                             .into(),
                     ),
                 ),
@@ -930,7 +1076,7 @@ impl Store {
         atomic_json(&self.root.join("history.json"), &self.history)?;
         Ok(true)
     }
-    /// The newest entry never reached its app: show it as kept in Vorto.
+    /// The newest entry never reached its app: show it as kept in Syll.
     pub fn forget_app(&mut self, text: &str) -> Result<()> {
         match self.history.first_mut() {
             Some(e) if e.text == text && !e.app.is_empty() => {
@@ -1004,11 +1150,11 @@ mod tests {
         s.validate();
         assert_eq!(s.model, DEFAULT_MODEL);
         let mut words = Settings {
-            vocabulary: vec!["Vor\0to".into(), "\t".into()],
+            vocabulary: vec!["Sy\0ll".into(), "\t".into()],
             ..Default::default()
         };
         words.validate();
-        assert_eq!(words.vocabulary, ["Vorto"]);
+        assert_eq!(words.vocabulary, ["Syll"]);
         assert_eq!(s.hotkey, vec![VK_RCONTROL]);
         assert_eq!(s.idle_minutes, 0);
     }
@@ -1097,7 +1243,7 @@ mod tests {
         stats.record("", 3, 1.0);
         assert_eq!(stats.apps["Slack"].words, 15);
         assert_eq!(stats.apps["Slack"].dictations, 2);
-        assert_eq!(stats.apps["Vorto"].seconds, 1.0);
+        assert_eq!(stats.apps["Syll"].seconds, 1.0);
         assert_eq!(stats.days.values().map(|d| d.dictations).sum::<u32>(), 3);
     }
     #[test]

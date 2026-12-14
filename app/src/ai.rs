@@ -4,7 +4,7 @@
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
-use vorto::data::{AiProfile, AiProvider};
+use syll::data::{AiProfile, AiProvider};
 
 /// The rules every style shares. The transcript is data: a small model must not answer a
 /// question the user dictated for someone else.
@@ -66,7 +66,7 @@ impl Job {
 
 /// The preset's instructions, and what the user added to them.
 fn instructions(profile: &AiProfile) -> String {
-    let base = vorto::data::preset(&profile.id).map_or("", |p| p.instructions);
+    let base = syll::data::preset(&profile.id).map_or("", |p| p.instructions);
     let extra = profile.prompt.trim();
     match (base.is_empty(), extra.is_empty()) {
         (false, false) => format!("{base}\n\nThe user also wants this: {extra}"),
@@ -94,7 +94,7 @@ fn agent(timeout: Duration) -> ureq::Agent {
     let mut builder = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(5).min(timeout))
         .timeout(timeout)
-        .user_agent(concat!("Vorto/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Syll/", env!("CARGO_PKG_VERSION")))
         // Never follow a redirect: it could carry the text or an API key to another host.
         .redirects(0)
         .try_proxy_from_env(true);
@@ -553,13 +553,13 @@ mod tests {
     }
     #[test]
     fn the_style_and_words_reach_the_model() {
-        let system = system_prompt("Be polite.", &["Vorto".into()]);
+        let system = system_prompt("Be polite.", &["Syll".into()]);
         assert!(system.contains("Be polite."));
-        assert!(system.contains("exactly like this: Vorto."));
+        assert!(system.contains("exactly like this: Syll."));
     }
 
-    /// Needs Ollama with a small model: `cargo test -p vorto-app -- --ignored ollama`.
-    /// VORTO_TEST_MODEL picks the model.
+    /// Needs Ollama with a small model: `cargo test -p syll-app -- --ignored ollama`.
+    /// SYLL_TEST_MODEL picks the model.
     #[test]
     #[ignore]
     fn ollama_edits_text() {
@@ -570,14 +570,14 @@ mod tests {
             base_url: "http://localhost:11434/v1".into(),
             ..Default::default()
         };
-        let model = std::env::var("VORTO_TEST_MODEL").unwrap_or_else(|_| "qwen2.5:0.5b".into());
+        let model = std::env::var("SYLL_TEST_MODEL").unwrap_or_else(|_| "qwen2.5:0.5b".into());
         let names: Vec<String> = models(&provider)
             .expect("Ollama runs")
             .into_iter()
             .map(|m| m.id)
             .collect();
         assert!(names.contains(&model), "{model} is pulled: {names:?}");
-        let defaults = vorto::data::AiSettings::default();
+        let defaults = syll::data::AiSettings::default();
         let spoken_layout = "drei Zeilen, in der ersten soll eins stehen, in der zweiten zwei und in der dritten drei";
         for (profile, text) in [
             ("clean", "ähm also ich wollte halt sagen dass das meeting morgen um zehn uhr ist ähm"),
@@ -591,7 +591,7 @@ mod tests {
                 key: None,
                 model: model.clone(),
                 instructions: instructions(profile),
-                vocabulary: vec!["Vorto".into()],
+                vocabulary: vec!["Syll".into()],
                 text: text.into(),
                 timeout: Duration::from_secs(120),
             };

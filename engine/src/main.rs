@@ -1,5 +1,5 @@
-//! Vorto's voice engine. The app starts it, sends one JSON command per line on stdin and reads
-//! events from stdout (see `vorto::protocol`). The app kills it when it hangs, and it exits on
+//! Syll's voice engine. The app starts it, sends one JSON command per line on stdin and reads
+//! events from stdout (see `syll::protocol`). The app kills it when it hangs, and it exits on
 //! its own when stdin closes.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod download;
@@ -14,7 +14,7 @@ use std::{
     io::{BufRead, Write},
     path::Path,
 };
-use vorto::{
+use syll::{
     data::{self, Family, Model},
     protocol::{Command, Event},
     provider::{AudioRequest, Cancellation, Transcript, TranscriptionProvider},
@@ -171,7 +171,7 @@ fn transcribe_file(
     audio: &Path,
     language: String,
     prompt: String,
-    terms: Vec<vorto::vocab::Term>,
+    terms: Vec<syll::vocab::Term>,
 ) -> Result<Transcript> {
     let mut reader = hound::WavReader::open(audio)?;
     let spec = reader.spec();

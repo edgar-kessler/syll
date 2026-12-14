@@ -2,7 +2,7 @@
 //! allow it, otherwise on the processor.
 use anyhow::{Context, Result};
 use std::{io::Write, path::Path};
-use vorto::provider::{
+use syll::provider::{
     check_transfer, AudioRequest, Cancellation, ProcessingLocation, ProviderInfo, Transcript,
     TranscriptionProvider,
 };
