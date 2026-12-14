@@ -58,6 +58,21 @@ fn test_handle(initial: Snapshot) -> (AppHandle, mpsc::Receiver<syll_app::state:
 }
 
 #[test]
+fn unchanged_snapshot_does_not_rebuild_the_window() {
+    let (handle, _rx) = test_handle(demo_snapshot());
+    let before = velt::core::dirty_epoch();
+    handle.sync_from_shared();
+    assert_eq!(
+        velt::core::dirty_epoch(),
+        before,
+        "taking over an unchanged snapshot must not schedule another build"
+    );
+    handle.shared.lock().unwrap().revision += 1;
+    handle.sync_from_shared();
+    assert_ne!(velt::core::dirty_epoch(), before, "a new snapshot must reach the UI");
+}
+
+#[test]
 fn pill_width_expands_from_compact_to_streaming_cap() {
     let compact = PillState {
         mode: PillMode::Listening,

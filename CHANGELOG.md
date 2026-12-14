@@ -2,6 +2,7 @@
 
 ## 2.1.1 — New Settings
 
+- **Smooth scrolling, almost no CPU.** The window no longer rebuilds itself every frame while it is open – scrolling stays smooth and an idle Syll window now uses about 0 % CPU instead of a full core.
 - **A sidebar like T3 Code.** Your pages sit on the left with icons – Dictate, History, Stats, then Dictionary, AI editing and Voice models – and Settings at the bottom (⌘, on macOS, Ctrl+, on Windows). The strip along the top lines up with the macOS window buttons.
 - **Settings, redone.** Settings has its own sidebar with search and seven sections – General, Microphone, Dictation pill, Typing & privacy, Appearance, Updates and About – each a page of clearly grouped options. *Back to app* or Esc returns to where you were.
 - **See the pill before you dictate.** The Dictation pill section shows the pill where it will appear (bottom or top), with or without live words, and can preview it on screen.

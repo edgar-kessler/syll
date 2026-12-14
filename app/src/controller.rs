@@ -1493,7 +1493,7 @@ impl Controller {
     }
 
     fn publish(&self) {
-        let snap = build_snapshot(
+        let mut snap = build_snapshot(
             &self.store,
             self.supervisor.phase,
             self.supervisor.detail.clone(),
@@ -1513,6 +1513,7 @@ impl Controller {
             self.update.clone(),
         );
         if let Ok(mut guard) = self.shared.lock() {
+            snap.revision = guard.revision.wrapping_add(1);
             *guard = snap;
         }
         velt::prelude::wake_ui();
@@ -1558,6 +1559,7 @@ fn build_snapshot(
         .collect();
 
     Snapshot {
+        revision: 0,
         data_root: store.root.display().to_string(),
         phase,
         phase_detail,

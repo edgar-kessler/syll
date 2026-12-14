@@ -143,6 +143,8 @@ pub struct ModelStatus {
 /// Complete UI snapshot pushed from the controller thread.
 #[derive(Clone)]
 pub struct Snapshot {
+    /// Counts the controller's publishes; the UI takes a snapshot over only when this moves.
+    pub revision: u64,
     pub data_root: String,
     pub phase: Phase,
     pub phase_detail: String,
@@ -182,6 +184,7 @@ impl Default for Snapshot {
             })
             .collect();
         Self {
+            revision: 0,
             data_root: syll::data::default_data_dir().display().to_string(),
             phase: Phase::Setup,
             phase_detail: String::new(),
@@ -288,15 +291,21 @@ impl AppHandle {
         f32::from_bits(self.audio_level.load(Ordering::Relaxed))
     }
 
-    /// Synchronizes the latest snapshot published by the controller thread into the Velt Signal.
+    /// Takes over the latest snapshot the controller published – only when it is new. Writing the
+    /// signal marks the UI for another build, so copying it on every build would rebuild the
+    /// window every frame (a full CPU core, and scrolling that stutters).
     pub fn sync_from_shared(&self) {
-        if let Ok(latest) = self.shared.lock() {
-            let prev_capturing = self.snapshot.with(|s| s.capturing_shortcut);
-            if prev_capturing && !latest.capturing_shortcut {
-                self.capturing_shortcut.set(false);
-            }
-            self.snapshot.set(latest.clone());
+        let Ok(latest) = self.shared.lock() else {
+            return;
+        };
+        if latest.revision == self.snapshot.with(|s| s.revision) {
+            return;
         }
+        let prev_capturing = self.snapshot.with(|s| s.capturing_shortcut);
+        if prev_capturing && !latest.capturing_shortcut {
+            self.capturing_shortcut.set(false);
+        }
+        self.snapshot.set(latest.clone());
     }
 
     /// Opens Settings on `tab`, remembering the page to return to.
