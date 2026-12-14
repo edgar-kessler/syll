@@ -1,0 +1,135 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.0)"
+        required: false
+        default: "v2.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build Windows (x64)
+    runs-on: windows-latest
+    env:
+      GGML_NATIVE: "OFF"
+      GGML_AVX: "ON"
+      GGML_AVX2: "ON"
+      GGML_BMI2: "ON"
+      GGML_AVX512: "OFF"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Configure LLVM libclang for whisper-rs
+        shell: pwsh
+        run: |
+          if (Test-Path "C:\Program Files\LLVM\bin") {
+            echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> $env:GITHUB_ENV
+          }
+      - name: Run tests
+        run: cargo test --workspace
+      - name: Build release binaries
+        run: cargo build --release --workspace
+      - name: Package Syll-Windows-x64.zip
+        shell: pwsh
+        run: |
+          $stage = "dist\Syll"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item target\release\syll.exe $stage\
+          Copy-Item target\release\syll-engine.exe $stage\
+          Copy-Item target\release\syll-cli.exe $stage\
+          Copy-Item LICENSE $stage\
+          @"
+          Syll — Local GPU-native voice dictation (powered by Velt)
+
+          Quick start:
+            1. Double-click syll.exe
+            2. Pick a voice model (Parakeet Ultra is recommended)
+            3. Press Alt+Space in any app, speak, and press Alt+Space again to insert.
+
+          CLI:
+            .\syll-cli.exe help
+          "@ | Set-Content -Path "$stage\README.txt" -Encoding UTF8
+          Compress-Archive -Path "$stage\*" -DestinationPath "dist\Syll-Windows-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syll-windows-x64
+          path: dist/Syll-Windows-x64.zip
+
+  build-macos:
+    name: Build macOS (Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run tests
+        run: cargo test --workspace
+      - name: Build release binaries
+        run: cargo build --release --workspace
+      - name: Package Syll.app and DMG
+        run: |
+          mkdir -p dist/Syll.app/Contents/MacOS dist/Syll.app/Contents/Resources
+          cp target/release/syll dist/Syll.app/Contents/MacOS/syll
+          cp target/release/syll-engine dist/Syll.app/Contents/MacOS/syll-engine
+          cp target/release/syll-cli dist/Syll.app/Contents/MacOS/syll-cli
+          cp app/icons/icon.icns dist/Syll.app/Contents/Resources/AppIcon.icns || true
+          cat > dist/Syll.app/Contents/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Syll</string>
+            <key>CFBundleDisplayName</key><string>Syll</string>
+            <key>CFBundleIdentifier</key><string>de.edgarkessler.syll</string>
+            <key>CFBundleVersion</key><string>2.0.0</string>
+            <key>CFBundleShortVersionString</key><string>2.0.0</string>
+            <key>CFBundleExecutable</key><string>syll</string>
+            <key>CFBundleIconFile</key><string>AppIcon</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>LSMinimumSystemVersion</key><string>13.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSMicrophoneUsageDescription</key><string>Syll needs microphone access to transcribe your speech locally on this Mac.</string>
+          </dict>
+          </plist>
+          PLIST
+          codesign --force --deep --sign - dist/Syll.app
+          ditto -c -k --keepParent dist/Syll.app dist/Syll-macOS-arm64.zip
+          mkdir -p dist/dmg-stage
+          cp -R dist/Syll.app dist/dmg-stage/
+          ln -s /Applications dist/dmg-stage/Applications
+          hdiutil create -volname "Syll" -srcfolder dist/dmg-stage -ov -format UDZO dist/Syll-macOS-arm64.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: syll-macos-arm64
+          path: |
+            dist/Syll-macOS-arm64.dmg
+            dist/Syll-macOS-arm64.zip
+
+  publish:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          name: Syll ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          files: |
+            artifacts/Syll-Windows-x64.zip
+            artifacts/Syll-macOS-arm64.dmg
+            artifacts/Syll-macOS-arm64.zip

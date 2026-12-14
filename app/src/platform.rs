@@ -195,7 +195,39 @@ pub fn read_clipboard_text() -> Option<String> {
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::DataExchange::{
+            CloseClipboard, GetClipboardData, OpenClipboard,
+        };
+        use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+        const CF_UNICODETEXT: u32 = 13;
+        unsafe {
+            if OpenClipboard(0) == 0 {
+                return None;
+            }
+            let h = GetClipboardData(CF_UNICODETEXT);
+            let out = if h != 0 {
+                let ptr = GlobalLock(h as *mut core::ffi::c_void) as *const u16;
+                if !ptr.is_null() {
+                    let mut len = 0usize;
+                    while *ptr.add(len) != 0 && len < 65_536 {
+                        len += 1;
+                    }
+                    let text = String::from_utf16_lossy(std::slice::from_raw_parts(ptr, len));
+                    GlobalUnlock(h as *mut core::ffi::c_void);
+                    Some(text)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            CloseClipboard();
+            out
+        }
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
     {
         None
     }
@@ -385,6 +417,33 @@ pub fn resize_pill_window(handle: WindowHandle, width: f32, height: f32, bottom:
                             let radius = (height * 0.5) as f64;
                             let _: () = msg_send![layer, setCornerRadius: radius];
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        use raw_window_handle::RawWindowHandle;
+        use windows_sys::Win32::Foundation::RECT;
+        use windows_sys::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE,
+        };
+        if let RawWindowHandle::Win32(win32) = raw {
+            let hwnd = win32.hwnd.get();
+            unsafe {
+                let mut rect: RECT = std::mem::zeroed();
+                if GetWindowRect(hwnd, &mut rect) != 0 {
+                    let cx = (rect.left + rect.right) / 2;
+                    let w = width.round() as i32;
+                    let h = height.round() as i32;
+                    let nx = cx - w / 2;
+                    SetWindowPos(hwnd, HWND_TOPMOST, nx, rect.top, w, h, SWP_NOACTIVATE);
+                    let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, h, h);
+                    if rgn != 0 {
+                        SetWindowRgn(hwnd, rgn, 1);
                     }
                 }
             }

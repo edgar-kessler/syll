@@ -51,6 +51,13 @@ Every model downloads once with SHA-256 verification and runs completely offline
   </picture>
 </p>
 
+## Download
+
+Prebuilt binaries for **Windows (x64)** and **macOS (Apple Silicon)** are published on [GitHub Releases](https://github.com/edgar-kessler/syll/releases/latest):
+
+- **Windows:** Download `Syll-Windows-x64.zip`, extract, and run `syll.exe`
+- **macOS (Apple Silicon):** Download `Syll-macOS-arm64.dmg` and drag **Syll** to Applications
+
 ## Run from source
 
 ```sh

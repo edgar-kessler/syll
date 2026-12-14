@@ -112,32 +112,40 @@ pub fn pill_capsule(
     let bg_layer = canvas(move |c| {
         let r = Rect::new(0.0, 0.0, c.width(), c.height());
         let rad = c.height() * 0.5;
+        let inset = 0.75;
+        let inner = Rect::new(
+            inset,
+            inset,
+            (c.width() - inset * 2.0).max(1.0),
+            (c.height() - inset * 2.0).max(1.0),
+        );
+        let inner_rad = inner.h * 0.5;
         let lvl = f32::from_bits(bg_level.load(Ordering::Relaxed)).clamp(0.0, 1.0);
 
         // Obsidian fill
         c.fill(r, rad, BG_OBSIDIAN);
 
-        // Subtle inner crimson ambient tint along the top/bottom rim while listening
+        // Subtle inner crimson ambient tint strictly clipped to the capsule arc
         if matches!(bg_mode, PillMode::Listening | PillMode::Writing | PillMode::Polishing) {
             let pulse = 0.5 + 0.5 * (c.time * 3.4).sin();
             let edge_alpha = if has_live {
-                0.18 + lvl * 0.16 + pulse * 0.05
+                0.22 + lvl * 0.16 + pulse * 0.05
             } else {
-                0.12 + lvl * 0.14
+                0.14 + lvl * 0.14
             };
-            // Right-edge warm crimson glow (exact visual cue for incoming words)
-            let sheen_w = (c.width() * 0.34).clamp(32.0, 140.0);
+            // Right-edge warm crimson glow (uses exact inner capsule radius so corners never bleed)
+            let sheen_w = (inner.w * 0.36).clamp(inner.h, 150.0).min(inner.w);
             c.gradient(
-                Rect::new(c.width() - sheen_w, 0.0, sheen_w, c.height()),
-                rad,
+                Rect::new(inner.x + inner.w - sheen_w, inner.y, sheen_w, inner.h),
+                inner_rad,
                 270.0,
                 Color::rgba(0.882, 0.114, 0.282, edge_alpha),
                 Color::TRANSPARENT,
             );
-            // Very soft crimson radial floor wash
+            // Very soft crimson vertical floor wash strictly inside the capsule
             c.gradient(
-                r,
-                rad,
+                inner,
+                inner_rad,
                 180.0,
                 Color::rgba(0.882, 0.114, 0.282, 0.05),
                 Color::rgba(0.882, 0.114, 0.282, 0.10 + lvl * 0.06),
@@ -196,31 +204,20 @@ pub fn pill_capsule(
             // Expanded live-transcription streaming ticker with left-edge fade mask
             let fade_mask = canvas(move |c| {
                 if overflowed {
-                    // Left fade-out mask from solid obsidian to transparent so overflowing older
-                    // words dissolve seamlessly into the left capsule edge.
-                    let fade_w = 54.0f32.min(c.width() * 0.22);
+                    // Left fade-out mask rounded to the exact inner capsule arc so it never bleeds
+                    // outside the rounded top-left / bottom-left corners.
+                    let inset = 1.0f32;
+                    let inner_h = (c.height() - inset * 2.0).max(1.0);
+                    let inner_rad = inner_h * 0.5;
+                    let fade_w = (58.0f32.min(c.width() * 0.24)).max(inner_h);
                     c.gradient(
-                        Rect::new(0.0, 0.0, fade_w, c.height()),
-                        0.0,
+                        Rect::new(inset, inset, fade_w, inner_h),
+                        inner_rad,
                         90.0,
                         BG_OBSIDIAN,
                         Color::TRANSPARENT,
                     );
-                    c.fill(
-                        Rect::new(0.0, 0.0, 12.0, c.height()),
-                        0.0,
-                        BG_OBSIDIAN,
-                    );
                 }
-                // Subtle right edge crimson highlight bar
-                let right_glow = 28.0f32;
-                c.gradient(
-                    Rect::new(c.width() - right_glow, 0.0, right_glow, c.height()),
-                    0.0,
-                    270.0,
-                    Color::rgba(0.957, 0.247, 0.369, 0.14),
-                    Color::TRANSPARENT,
-                );
             })
             .w(w)
             .h(h);
