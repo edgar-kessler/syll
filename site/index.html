@@ -10,7 +10,7 @@
   <style>
     :root {
       --bg: #09090b;
-      --surface: #111115;
+      --surface: #101013;
       --border: rgba(255, 255, 255, 0.08);
       --text: #fafafa;
       --muted: #a1a1aa;
@@ -20,9 +20,11 @@
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       min-height: 100vh;
-      background: var(--bg);
+      background:
+        radial-gradient(ellipse 55% 40% at 50% 0%, rgba(225, 29, 72, 0.08), transparent 70%),
+        var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Inter", system-ui, sans-serif;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
       display: flex;
       flex-direction: column;
       align-items: center;
@@ -61,71 +63,57 @@
     }
     .pill-stage {
       width: 100%;
-      padding: 40px 24px;
+      padding: 20px 16px 18px;
       border-radius: 16px;
-      background: var(--surface);
+      background:
+        radial-gradient(ellipse 65% 80% at 50% 54%, rgba(225, 29, 72, 0.06), transparent 72%),
+        var(--surface);
       border: 1px solid var(--border);
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 16px;
+      gap: 10px;
+      overflow: hidden;
     }
-    .pill {
-      position: relative;
-      height: 44px;
-      width: 92px;
-      max-width: 520px;
-      padding: 0 20px 0 14px;
-      border-radius: 999px;
-      background: #0b0b0e;
-      border: 1.35px solid rgba(225, 29, 72, 0.85);
-      box-shadow: 0 0 24px rgba(225, 29, 72, 0.34), 0 12px 28px rgba(0, 0, 0, 0.55);
+    canvas#pill-canvas {
+      width: 100%;
+      height: 120px;
+      display: block;
+    }
+    .stage-bar {
+      width: 100%;
       display: flex;
       align-items: center;
-      justify-content: flex-end;
-      overflow: hidden;
-      transition: width 360ms cubic-bezier(0.22, 1.18, 0.36, 1);
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 0 8px;
     }
-    .pill.overflow::before {
-      content: "";
-      position: absolute;
-      inset: 0 auto 0 0;
-      width: 60px;
-      border-radius: 999px 0 0 999px;
-      background: linear-gradient(90deg, #0b0b0e 24%, transparent);
-      z-index: 3;
-      pointer-events: none;
-    }
-    .pill::after {
-      content: "";
-      position: absolute;
-      inset: 0 0 0 auto;
-      width: 112px;
-      border-radius: 0 999px 999px 0;
-      background: linear-gradient(270deg, rgba(225, 29, 72, 0.26), transparent);
-      pointer-events: none;
-      z-index: 1;
-    }
-    .words {
+    .stage-controls {
       display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      white-space: nowrap;
-      font-size: 14px;
+      gap: 6px;
+    }
+    .chip-btn {
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.10);
+      background: rgba(255, 255, 255, 0.04);
+      color: #d4d4d8;
+      font: inherit;
+      font-size: 11.5px;
       font-weight: 500;
-      color: #f4f4f5;
-      z-index: 2;
+      padding: 4px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
-    .word {
-      display: inline-block;
-      transform-origin: left center;
-      animation: warpBubble 450ms cubic-bezier(0.22, 1.34, 0.36, 1) both;
+    .chip-btn:hover {
+      background: rgba(255, 255, 255, 0.10);
+      color: #fff;
     }
-    @keyframes warpBubble {
-      0% { opacity: 0; transform: translate3d(10px, 5px, 0) scale(0.42, 0.62) skewX(-10deg); filter: blur(6px); color: #fda4af; text-shadow: 0 0 14px rgba(244, 63, 94, 0.92); }
-      48% { opacity: 1; transform: translate3d(-1px, -1.5px, 0) scale(1.14, 1.09) skewX(3deg); filter: blur(0.3px); color: #ffe4e6; text-shadow: 0 0 10px rgba(244, 63, 94, 0.55); }
-      78% { transform: translate3d(0, 0.5px, 0) scale(0.97, 0.99); filter: blur(0); color: #f4f4f5; }
-      100% { opacity: 1; transform: none; filter: blur(0); color: #f4f4f5; text-shadow: none; }
+    .chip-btn.active {
+      background: rgba(225, 29, 72, 0.20);
+      border-color: rgba(244, 63, 94, 0.55);
+      color: #fff;
     }
     .caption { font-size: 12px; color: rgba(255, 255, 255, 0.48); }
     .actions { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
@@ -133,8 +121,11 @@
       display: inline-flex; align-items: center; gap: 8px;
       padding: 10px 18px; border-radius: 8px; font-size: 14px; font-weight: 550;
       text-decoration: none; border: 1px solid var(--border); color: var(--text); background: #18181b;
+      transition: background 140ms ease, border-color 140ms ease;
     }
+    .btn:hover { background: #222227; border-color: rgba(255,255,255,0.16); }
     .btn.primary { background: var(--crimson-deep); border-color: var(--crimson); color: #fff; }
+    .btn.primary:hover { background: #be123c; }
     .meta { font-size: 12.5px; color: var(--muted); }
     .meta a { color: var(--text); text-decoration: none; border-bottom: 1px solid var(--border); }
   </style>
@@ -154,39 +145,411 @@
     <h1>Speak anywhere.<br>Zero cloud.</h1>
     <p class="lead">
       Instant, open-source voice dictation built in pure Rust with Velt.
-      12 verified local models, a 120 FPS warp-bubble pill, and zero telemetry.
+      12 verified local models, a 120 FPS live-streaming dictation pill, and zero telemetry.
     </p>
     <div class="pill-stage">
-      <div class="pill" id="pill"><div class="words" id="words"></div></div>
-      <div class="caption">Live local transcription · Parakeet Ultra · Whisper Turbo · Metal &amp; ONNX</div>
+      <canvas id="pill-canvas"></canvas>
+      <div class="stage-bar">
+        <div class="stage-controls">
+          <button class="chip-btn" id="btn-replay">Replay</button>
+          <button class="chip-btn" id="btn-wave">Waveform</button>
+          <button class="chip-btn active" id="btn-en">EN</button>
+          <button class="chip-btn" id="btn-de">DE</button>
+        </div>
+        <div class="caption">Live local transcription · Parakeet Ultra · Whisper Turbo · Metal &amp; ONNX</div>
+      </div>
     </div>
     <div class="actions">
-      <a class="btn primary" href="https://github.com/edgar-kessler/syll/releases/latest">Download for Windows &amp; macOS</a>
+      <a class="btn primary" href="https://github.com/edgar-kessler/syll/releases/latest/download/Syll-Windows-x64.zip">Download Windows (x64)</a>
+      <a class="btn primary" href="https://github.com/edgar-kessler/syll/releases/latest/download/Syll-macOS-arm64.dmg">Download macOS (Apple Silicon)</a>
       <a class="btn" href="https://github.com/edgar-kessler/syll">GitHub</a>
       <a class="btn" href="https://velt.edgarkessler.de/">Built with Velt</a>
     </div>
-    <p class="meta">MIT License · Successor to Vorto · <a href="https://github.com/edgar-kessler/syll">github.com/edgar-kessler/syll</a></p>
+    <p class="meta">MIT License · Successor to Vorto · <a href="https://github.com/edgar-kessler/syll/releases">All Releases</a></p>
   </main>
   <script>
-    const words = "Okay, so I'm testing live local dictation with Syll. Every word pops in like a warp bubble, and it's literally instant.".split(" ");
-    const pill = document.getElementById("pill");
-    const box = document.getElementById("words");
-    let i = 0;
-    function step() {
-      if (i >= words.length) {
-        setTimeout(() => { i = 0; box.innerHTML = ""; pill.style.width = "110px"; pill.classList.remove("overflow"); step(); }, 2000);
-        return;
-      }
-      const span = document.createElement("span");
-      span.className = "word";
-      span.textContent = words[i++];
-      box.appendChild(span);
-      const measured = box.scrollWidth + 44;
-      pill.style.width = Math.min(520, Math.max(130, measured)) + "px";
-      pill.classList.toggle("overflow", measured > 520);
-      setTimeout(step, 240);
+  (() => {
+    const canvas = document.getElementById('pill-canvas');
+    const ctx = canvas.getContext('2d');
+    const btnReplay = document.getElementById('btn-replay');
+    const btnWave = document.getElementById('btn-wave');
+    const btnEn = document.getElementById('btn-en');
+    const btnDe = document.getElementById('btn-de');
+
+    const offMain = document.createElement('canvas');
+    const ctxMain = offMain.getContext('2d');
+    const offCyan = document.createElement('canvas');
+    const ctxCyan = offCyan.getContext('2d');
+    const offWarm = document.createElement('canvas');
+    const ctxWarm = offWarm.getContext('2d');
+
+    const SCRIPTS = {
+      en: [
+        { t: 0.95, text: "Okay," },
+        { t: 1.25, text: "Okay, so I'm going" },
+        { t: 1.75, text: "Okay, so I'm going to test the" },
+        { t: 2.35, text: "Okay, so I'm gonna test the transcription." },
+        { t: 3.15, text: "Okay, so I'm gonna test the transcription. Okay, wow," },
+        { t: 3.85, text: "Okay, so I'm gonna test the transcription. Okay, wow, this is very, very nice." },
+        { t: 4.75, text: "Okay, so I'm gonna test the transcription. Okay, wow, this is very, very nice. This is like, dude," },
+        { t: 5.55, text: "Okay, so I'm gonna test the transcription. Okay, wow, this is very, very nice. This is like, dude, this looks so good, and it's so fast." },
+        { t: 6.45, text: "Okay, so I'm gonna test the transcription. Okay, wow, this is very, very nice. This is like, dude, this looks so good, and it's so fast. Like look at that, it's literally instant." },
+      ],
+      de: [
+        { t: 0.95, text: "Okay," },
+        { t: 1.30, text: "Okay, ich teste" },
+        { t: 1.85, text: "Okay, ich teste gerade das Live-Diktat." },
+        { t: 2.75, text: "Okay, ich teste gerade das Live-Diktat. Schau dir diesen Rand an," },
+        { t: 3.70, text: "Okay, ich teste gerade das Live-Diktat. Schau dir diesen Rand an, wie flüssig die Buchstaben" },
+        { t: 4.65, text: "Okay, ich teste gerade das Live-Diktat. Schau dir diesen Rand an, wie flüssig die Buchstaben aus dem Glas gleiten." },
+        { t: 5.75, text: "Okay, ich teste gerade das Live-Diktat. Schau dir diesen Rand an, wie flüssig die Buchstaben aus dem Glas gleiten. Einfach sofort da, komplett lokal." },
+      ],
+    };
+
+    let lang = 'en';
+    let forceWave = false;
+    let seqStart = performance.now() / 1000;
+    let lastNow = seqStart;
+    let targetText = '';
+    let shownText = '';
+    let charCarry = 0;
+    let charBirth = [];
+
+    const PILL_H = 44;
+    const COMPACT_W = 86;
+    const PAD_L = 18;
+    const PAD_R = 17;
+    const FONT = '400 15.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif';
+
+    let pillW = COMPACT_W;
+    let pillVel = 0;
+    let scrollX = 0;
+    let waveAlpha = 1.0;
+    let textAlpha = 0.0;
+    let activity = 0.0;
+
+    function resetDemo() {
+      seqStart = performance.now() / 1000;
+      targetText = '';
+      shownText = '';
+      charCarry = 0;
+      charBirth = [];
+      scrollX = 0;
+      activity = 0.2;
     }
-    step();
+
+    btnReplay.addEventListener('click', () => { forceWave = false; btnWave.classList.remove('active'); resetDemo(); });
+    btnWave.addEventListener('click', () => {
+      forceWave = !forceWave;
+      btnWave.classList.toggle('active', forceWave);
+      if (forceWave) { targetText = ''; shownText = ''; charBirth = []; } else { resetDemo(); }
+    });
+    btnEn.addEventListener('click', () => { lang = 'en'; forceWave = false; btnWave.classList.remove('active'); btnEn.classList.add('active'); btnDe.classList.remove('active'); resetDemo(); });
+    btnDe.addEventListener('click', () => { lang = 'de'; forceWave = false; btnWave.classList.remove('active'); btnDe.classList.add('active'); btnEn.classList.remove('active'); resetDemo(); });
+
+    function resizeCanvas() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 3);
+      const rect = canvas.getBoundingClientRect();
+      const w = Math.max(280, Math.round(rect.width));
+      const h = 120;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+      }
+      return { w, h, dpr };
+    }
+
+    function roundedRectPath(c, x, y, w, h, r) {
+      const rr = Math.min(r, w * 0.5, h * 0.5);
+      c.beginPath();
+      c.moveTo(x + rr, y);
+      c.lineTo(x + w - rr, y);
+      c.arcTo(x + w, y, x + w, y + rr, rr);
+      c.lineTo(x + w, y + h - rr);
+      c.arcTo(x + w, y + h, x + w - rr, y + h, rr);
+      c.lineTo(x + rr, y + h);
+      c.arcTo(x, y + h, x, y + h - rr, rr);
+      c.lineTo(x, y + rr);
+      c.arcTo(x, y, x + rr, y, rr);
+      c.closePath();
+    }
+
+    function updateScript(now, dt) {
+      if (forceWave) { targetText = ''; shownText = ''; charBirth = []; return; }
+      const script = SCRIPTS[lang];
+      const loopLen = script[script.length - 1].t + 2.8;
+      const elapsed = (now - seqStart) % loopLen;
+      if (elapsed < 0.08 && shownText.length > 0) {
+        targetText = ''; shownText = ''; charBirth = []; charCarry = 0;
+      }
+      let nextTarget = '';
+      for (let i = 0; i < script.length; i++) {
+        if (elapsed >= script[i].t) nextTarget = script[i].text;
+      }
+      targetText = nextTarget;
+      if (targetText.length === 0) {
+        shownText = ''; charBirth = [];
+      } else {
+        let lcp = 0;
+        const minLen = Math.min(shownText.length, targetText.length);
+        while (lcp < minLen && shownText[lcp] === targetText[lcp]) lcp++;
+        if (lcp < shownText.length) {
+          shownText = targetText.slice(0, Math.min(targetText.length, shownText.length));
+          while (charBirth.length < shownText.length) charBirth.push(now);
+          charBirth.length = shownText.length;
+        }
+        const backlog = targetText.length - shownText.length;
+        if (backlog > 0) {
+          const rate = Math.min(68, 34 + backlog * 2.4);
+          charCarry += dt * rate;
+          const step = Math.floor(charCarry);
+          if (step > 0) {
+            charCarry -= step;
+            const nextLen = Math.min(targetText.length, shownText.length + step);
+            for (let i = shownText.length; i < nextLen; i++) charBirth[i] = now;
+            shownText = targetText.slice(0, nextLen);
+            activity = Math.min(1.0, activity + 0.35);
+          }
+        } else {
+          charCarry = 0;
+        }
+      }
+      activity = Math.max(0, activity - dt * 1.8);
+    }
+
+    function renderTextToOffscreen(c, text, now, widthPx, heightPx, dpr, colorMode, scrollOffset) {
+      if (c.canvas.width !== Math.round(widthPx * dpr) || c.canvas.height !== Math.round(heightPx * dpr)) {
+        c.canvas.width = Math.round(widthPx * dpr);
+        c.canvas.height = Math.round(heightPx * dpr);
+      }
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.clearRect(0, 0, widthPx, heightPx);
+      c.font = FONT;
+      c.textBaseline = 'middle';
+      const baselineY = heightPx * 0.5 + 0.5;
+      let cursorX = PAD_L - scrollOffset;
+
+      for (let i = 0; i < text.length; i++) {
+        const ch = text[i];
+        const cw = c.measureText(ch).width;
+        if (cursorX + cw > -24 && cursorX < widthPx + 24) {
+          const age = Math.max(0, now - (charBirth[i] || (now - 1)));
+          const fresh = Math.max(0, 1 - age / 0.65);
+          const emergeT = Math.min(1, age / 0.13);
+          const ease = 1 - Math.pow(1 - emergeT, 3);
+          const gx = cursorX + (1 - ease) * 4.5;
+          const alpha = (0.71 + fresh * 0.29) * (0.28 + 0.72 * ease);
+          if (colorMode === 'main') c.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
+          else if (colorMode === 'cyan') c.fillStyle = `rgba(110,231,255,${(alpha * 0.85).toFixed(3)})`;
+          else c.fillStyle = `rgba(255,118,88,${(alpha * 0.88).toFixed(3)})`;
+          c.fillText(ch, gx, baselineY);
+        }
+        cursorX += cw;
+      }
+    }
+
+    function drawRefractedTextStrip(dst, pillX, pillY, pillW, pillH, dpr, overflowed) {
+      const srcW = Math.round(pillW * dpr);
+      const srcH = Math.round(pillH * dpr);
+      const leftBand = overflowed ? 24 : 8;
+      const rightBand = 19;
+      const midX = Math.floor(leftBand);
+      const midEnd = Math.ceil(pillW - rightBand);
+      const midW = Math.max(0, midEnd - midX);
+
+      if (midW > 0) dst.drawImage(offMain, midX * dpr, 0, midW * dpr, srcH, pillX + midX, pillY, midW, pillH);
+
+      if (overflowed) {
+        for (let x = 0; x < leftBand; x++) {
+          const u = 1 - x / leftBand, u2 = u * u, u3 = u2 * u;
+          const sampleX = Math.max(0, x + u2 * 3.6);
+          const yStretch = 1 - u2 * 0.075;
+          const dy = (pillH * (1 - yStretch)) * 0.5;
+          const fade = Math.max(0, 1 - Math.pow(u, 1.85));
+          if (fade <= 0.005) continue;
+          const disp = u2 * 2.1;
+          if (disp > 0.2) {
+            dst.save();
+            dst.globalCompositeOperation = 'screen';
+            dst.globalAlpha = fade * u * 0.72;
+            dst.drawImage(offCyan, Math.max(0, (sampleX - disp) * dpr), 0, dpr, srcH, pillX + x, pillY + dy, 1.2, pillH * yStretch);
+            dst.drawImage(offWarm, Math.min(srcW - dpr, (sampleX + disp * 0.9) * dpr), 0, dpr, srcH, pillX + x, pillY + dy, 1.2, pillH * yStretch);
+            dst.restore();
+          }
+          dst.save();
+          dst.globalAlpha = fade * (1 - u3 * 0.3);
+          dst.drawImage(offMain, Math.min(srcW - dpr, sampleX * dpr), 0, dpr, srcH, pillX + x, pillY + dy, 1.15, pillH * yStretch);
+          dst.restore();
+        }
+      } else if (leftBand > 0) {
+        dst.drawImage(offMain, 0, 0, leftBand * dpr, srcH, pillX, pillY, leftBand, pillH);
+      }
+
+      const rightStart = Math.floor(pillW - rightBand);
+      for (let i = 0; i < rightBand; i++) {
+        const x = rightStart + i;
+        if (x < midEnd) continue;
+        const u = i / rightBand, u2 = u * u;
+        const sampleX = Math.max(0, x - u2 * 3.4);
+        const yStretch = 1 - u2 * 0.08;
+        const dy = (pillH * (1 - yStretch)) * 0.5;
+        const fade = Math.max(0, 1 - Math.pow(u, 2.35));
+        if (fade <= 0.005) continue;
+        const disp = u2 * 2.4;
+        if (disp > 0.18) {
+          dst.save();
+          dst.globalCompositeOperation = 'screen';
+          dst.globalAlpha = fade * u * 0.85;
+          dst.drawImage(offCyan, Math.min(srcW - dpr, (sampleX + disp) * dpr), 0, dpr, srcH, pillX + x, pillY + dy, 1.2, pillH * yStretch);
+          dst.drawImage(offWarm, Math.max(0, (sampleX - disp * 0.95) * dpr), 0, dpr, srcH, pillX + x, pillY + dy, 1.2, pillH * yStretch);
+          dst.restore();
+        }
+        dst.save();
+        dst.globalAlpha = fade;
+        dst.drawImage(offMain, Math.min(srcW - dpr, sampleX * dpr), 0, dpr, srcH, pillX + x, pillY + dy, 1.15, pillH * yStretch);
+        dst.restore();
+      }
+    }
+
+    function frame(ms) {
+      const now = ms / 1000;
+      const dt = Math.min(0.05, Math.max(0.001, now - lastNow));
+      lastNow = now;
+      const { w: stageW, h: stageH, dpr } = resizeCanvas();
+      const maxPillW = Math.min(548, stageW - 24);
+
+      updateScript(now, dt);
+      ctx.font = FONT;
+      const hasText = shownText.length > 0;
+      const measuredW = hasText ? ctx.measureText(shownText).width : 0;
+      const desiredW = hasText ? Math.min(maxPillW, Math.max(COMPACT_W + 6, measuredW + PAD_L + PAD_R)) : COMPACT_W;
+
+      const accel = (desiredW - pillW) * 135 - pillVel * 23.2;
+      pillVel += accel * dt;
+      pillW = Math.max(COMPACT_W, Math.min(maxPillW, pillW + pillVel * dt));
+
+      const innerAvail = Math.max(10, pillW - PAD_L - PAD_R);
+      const targetScroll = Math.max(0, measuredW - innerAvail);
+      scrollX += (targetScroll - scrollX) * (1 - Math.exp(-18 * dt));
+      const overflowed = scrollX > 2.0;
+
+      const targetWave = hasText ? 0 : 1;
+      waveAlpha += (targetWave - waveAlpha) * (1 - Math.exp(-16 * dt));
+      textAlpha += ((1 - targetWave) - textAlpha) * (1 - Math.exp(-14 * dt));
+
+      const pillX = (stageW - pillW) * 0.5;
+      const pillY = (stageH - PILL_H) * 0.5;
+      const radius = PILL_H * 0.5;
+      const cy = pillY + radius;
+
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, stageW, stageH);
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0,0,0,0.72)';
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 8;
+      roundedRectPath(ctx, pillX, pillY, pillW, PILL_H, radius);
+      ctx.fillStyle = '#070709';
+      ctx.fill();
+      ctx.restore();
+
+      const pulse = 0.5 + 0.5 * Math.sin(now * 3.8);
+      const glowPower = hasText ? (0.85 + activity * 0.22 + pulse * 0.08) : (0.55 + pulse * 0.14);
+
+      ctx.save();
+      roundedRectPath(ctx, pillX + 0.75, pillY + 0.75, pillW - 1.5, PILL_H - 1.5, radius - 0.75);
+      const glowStroke = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY);
+      glowStroke.addColorStop(0.00, 'rgba(225,29,72,0)');
+      glowStroke.addColorStop(0.66, 'rgba(225,29,72,0)');
+      glowStroke.addColorStop(0.84, `rgba(235,24,58,${(0.55 * glowPower).toFixed(3)})`);
+      glowStroke.addColorStop(1.00, `rgba(255,42,72,${(0.95 * glowPower).toFixed(3)})`);
+      ctx.strokeStyle = glowStroke;
+      ctx.lineWidth = 2.6;
+      ctx.shadowColor = `rgba(255,28,62,${(0.72 * glowPower).toFixed(3)})`;
+      ctx.shadowBlur = 11;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.save();
+      roundedRectPath(ctx, pillX, pillY, pillW, PILL_H, radius);
+      ctx.clip();
+      ctx.fillStyle = '#050507';
+      ctx.fillRect(pillX, pillY, pillW, PILL_H);
+
+      const innerBloomR = Math.min(pillW * 0.54, hasText ? 98 : 58);
+      const innerGlow = ctx.createRadialGradient(pillX + pillW + 4, cy, 4, pillX + pillW - 4, cy, innerBloomR);
+      innerGlow.addColorStop(0, `rgba(245,32,66,${(0.42 * glowPower).toFixed(3)})`);
+      innerGlow.addColorStop(0.34, `rgba(195,18,48,${(0.18 * glowPower).toFixed(3)})`);
+      innerGlow.addColorStop(0.72, `rgba(120,8,28,${(0.045 * glowPower).toFixed(3)})`);
+      innerGlow.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = innerGlow;
+      ctx.fillRect(pillX, pillY, pillW, PILL_H);
+
+      if (waveAlpha > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = waveAlpha;
+        const bars = 5, barW = 3.1, gap = 3.6;
+        const totalBarW = bars * barW + (bars - 1) * gap;
+        const startX = pillX + (pillW - totalBarW) * 0.5;
+        const env = [0.34, 0.72, 1.0, 0.72, 0.34];
+        const phase = [0.4, 1.7, 0.9, 2.5, 1.2];
+        for (let i = 0; i < bars; i++) {
+          const osc = 0.5 + 0.5 * Math.sin(now * 7.8 + phase[i] * 2.1);
+          const mod = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(now * 3.1 + i * 0.8));
+          const bh = 5.0 + env[i] * (5.0 + 13.5 * osc * mod);
+          const bx = startX + i * (barW + gap);
+          roundedRectPath(ctx, bx, cy - bh * 0.5, barW, bh, barW * 0.5);
+          ctx.fillStyle = i === 2 ? '#FF556E' : (i === 1 || i === 3 ? '#F43F5E' : '#E11D48');
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      if (textAlpha > 0.01 && hasText) {
+        renderTextToOffscreen(ctxMain, shownText, now, pillW, PILL_H, dpr, 'main', scrollX);
+        renderTextToOffscreen(ctxCyan, shownText, now, pillW, PILL_H, dpr, 'cyan', scrollX);
+        renderTextToOffscreen(ctxWarm, shownText, now, pillW, PILL_H, dpr, 'warm', scrollX);
+        ctx.save();
+        ctx.globalAlpha = textAlpha;
+        drawRefractedTextStrip(ctx, pillX, pillY, pillW, PILL_H, dpr, overflowed);
+        ctx.restore();
+      }
+      ctx.restore();
+
+      ctx.save();
+      roundedRectPath(ctx, pillX + 0.75, pillY + 0.75, pillW - 1.5, PILL_H - 1.5, radius - 0.75);
+      const rimGrad = ctx.createLinearGradient(pillX, pillY, pillX + pillW, pillY);
+      if (hasText) {
+        rimGrad.addColorStop(0.00, 'rgba(255,255,255,0.075)');
+        rimGrad.addColorStop(0.50, 'rgba(255,255,255,0.095)');
+        rimGrad.addColorStop(0.72, `rgba(218,22,56,${(0.44 * glowPower).toFixed(3)})`);
+        rimGrad.addColorStop(0.89, `rgba(252,36,68,${(0.92 * glowPower).toFixed(3)})`);
+        rimGrad.addColorStop(1.00, `rgba(255,86,102,${Math.min(1, 0.98 * glowPower).toFixed(3)})`);
+      } else {
+        rimGrad.addColorStop(0.00, 'rgba(225,29,72,0.24)');
+        rimGrad.addColorStop(0.55, 'rgba(225,29,72,0.42)');
+        rimGrad.addColorStop(1.00, 'rgba(255,58,86,0.82)');
+      }
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = rimGrad;
+      ctx.stroke();
+
+      roundedRectPath(ctx, pillX + 1.5, pillY + 1.5, pillW - 3.0, PILL_H - 3.0, radius - 1.5);
+      const innerRim = ctx.createLinearGradient(pillX + pillW - 72, pillY, pillX + pillW, pillY);
+      innerRim.addColorStop(0.00, 'rgba(255,64,96,0)');
+      innerRim.addColorStop(0.65, `rgba(255,48,82,${(0.22 * glowPower).toFixed(3)})`);
+      innerRim.addColorStop(1.00, `rgba(255,130,146,${(0.48 * glowPower).toFixed(3)})`);
+      ctx.lineWidth = 1.0;
+      ctx.strokeStyle = innerRim;
+      ctx.stroke();
+      ctx.restore();
+
+      requestAnimationFrame(frame);
+    }
+
+    requestAnimationFrame(frame);
+  })();
   </script>
 </body>
 </html>
