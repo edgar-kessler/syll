@@ -191,7 +191,7 @@ pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
                 .w_full()
                 .max_w(if in_settings { 760.0 } else { 880.0 })
                 .px(36.0)
-                .pt(10.0)
+                .pt(18.0)
                 .pb(56.0)
                 .gap(24.0)
                 .child_opt(warning_banner(&app, &snap))
@@ -203,12 +203,27 @@ pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
         ),
     );
 
+    // Content scrolling up under the top strip fades out softly instead of being cut off.
+    let top_fade = div()
+        .absolute()
+        .top(0.0)
+        .left(0.0)
+        .right(14.0)
+        .h(16.0)
+        .gradient(180.0, t.background, t.background.with_alpha(0.0));
+    let content_area = col()
+        .grow(1.0)
+        .min_h(0.0)
+        .w_full()
+        .child(content)
+        .child(top_fade);
+
     let main = col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .child(top_band(&app, &snap))
-        .child(content);
+        .child(content_area);
 
     let app_key = app.clone();
     row()

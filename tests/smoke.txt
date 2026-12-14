@@ -1,4 +1,4 @@
-# Syll end-to-end UI smoke test (run with `syll --demo --script tests/smoke.txt`)
+# Syll end-to-end UI smoke test (run with `syll --demo --script "$(cat tests/smoke.txt)"`)
 assert-id dictation-pill
 assert-id pill-live-text
 click-id nav-history
@@ -13,5 +13,14 @@ click-id nav-models
 assert-text Voice models
 click-id nav-settings
 assert-text Settings
+assert-id settings-page-general
+click-id settings-nav-microphone
+assert-id btn-mic-test
+click-id settings-nav-pill
+assert-id switch-overlay
+click-id settings-nav-updates
+assert-text Update automatically
+click-id settings-back
+assert-text Voice models
 click-id nav-dictate
 assert-text Dictate
