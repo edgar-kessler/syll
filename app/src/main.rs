@@ -82,7 +82,7 @@ fn main() {
             }
         })
         .global_shortcut(&initial_shortcut, move || {
-            h_shortcut.send(Action::ToggleDictation);
+            h_shortcut.send(Action::HotkeyTriggered);
         })
         .run();
 }

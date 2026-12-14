@@ -73,6 +73,7 @@ struct DemoRun {
 struct ActiveRecording {
     recorder: Recorder,
     started: Instant,
+    started_via_hotkey: bool,
     target: TargetApp,
     committed_samples: usize,
     committed_text: String,
@@ -120,6 +121,7 @@ pub fn spawn(headless_demo: bool) -> ControllerHandles {
         -1.0,
         None,
         false,
+        false,
         String::new(),
         String::new(),
         String::new(),
@@ -161,6 +163,7 @@ struct Controller {
     shared: Arc<Mutex<Snapshot>>,
     audio_level: Arc<AtomicU32>,
     recording: Option<ActiveRecording>,
+    mic_test: Option<Recorder>,
     pending_final: Option<(TargetApp, f32, String, Vec<PathBuf>)>,
     ai_rx: Option<Receiver<AiResult>>,
     local_scan_rx: Option<Receiver<Vec<(String, String)>>>,
@@ -189,6 +192,7 @@ impl Controller {
             shared,
             audio_level,
             recording: None,
+            mic_test: None,
             pending_final: None,
             ai_rx: None,
             local_scan_rx: None,
@@ -287,7 +291,8 @@ impl Controller {
     fn run(&mut self, rx: Receiver<Action>) {
         self.publish();
         loop {
-            let wait = if self.recording.is_some() || self.demo.is_some() {
+            let wait = if self.recording.is_some() || self.demo.is_some() || self.mic_test.is_some()
+            {
                 Duration::from_millis(24)
             } else {
                 Duration::from_millis(80)
@@ -325,12 +330,19 @@ impl Controller {
                 if self.recording.is_some() {
                     self.stop_recording();
                 } else {
-                    self.start_recording();
+                    self.start_recording(false);
+                }
+            }
+            Action::HotkeyTriggered => {
+                if self.recording.is_some() {
+                    self.stop_recording();
+                } else {
+                    self.start_recording(true);
                 }
             }
             Action::StartDictation => {
                 if self.recording.is_none() {
-                    self.start_recording();
+                    self.start_recording(false);
                 }
             }
             Action::StopDictation => {
@@ -340,6 +352,19 @@ impl Controller {
             }
             Action::CancelDictation => {
                 self.cancel_all();
+            }
+            Action::TestMicrophone(on) => {
+                if on && self.recording.is_none() {
+                    self.mic_test = Recorder::start(&self.store.settings.microphone).ok();
+                    if self.mic_test.is_none() {
+                        self.audio_level.store(0.0f32.to_bits(), Ordering::Relaxed);
+                    }
+                } else {
+                    self.mic_test = None;
+                    if self.recording.is_none() && self.demo.is_none() {
+                        self.audio_level.store(0.0f32.to_bits(), Ordering::Relaxed);
+                    }
+                }
             }
             Action::StartDemoPill => {
                 self.start_demo_pill();
@@ -578,11 +603,29 @@ impl Controller {
             }
         }
 
+        // 2b. Poll live microphone test meter in Settings.
+        if let Some(test_rec) = &self.mic_test {
+            let norm = (test_rec.level() * 9.0).clamp(0.0, 1.0);
+            self.audio_level.store(norm.to_bits(), Ordering::Relaxed);
+        }
+
         // 3. Poll active microphone recording.
         if let Some(rec) = self.recording.as_mut() {
             let raw_level = rec.recorder.level();
             let norm = (raw_level * 8.5).clamp(0.0, 1.0);
             self.audio_level.store(norm.to_bits(), Ordering::Relaxed);
+
+            // Hold-to-talk release detection: when Recording Style is Hold (`!toggle`) and
+            // recording began via global hotkey, releasing the shortcut stops and inserts.
+            if !self.store.settings.toggle
+                && rec.started_via_hotkey
+                && rec.started.elapsed() >= Duration::from_millis(260)
+                && !platform::shortcut_keys_held(&self.store.settings.shortcut)
+            {
+                self.stop_recording();
+                self.publish();
+                return;
+            }
 
             let secs = rec.started.elapsed().as_secs() as u32;
             if secs != self.pill.elapsed_secs {
@@ -871,8 +914,9 @@ impl Controller {
         self.pill_hide_at = None;
     }
 
-    fn start_recording(&mut self) {
+    fn start_recording(&mut self, started_via_hotkey: bool) {
         self.demo = None;
+        self.mic_test = None;
         self.pill_hide_at = None;
 
         if !data::installed(&self.store.root, &self.store.settings.model) {
@@ -901,6 +945,7 @@ impl Controller {
                 self.recording = Some(ActiveRecording {
                     recorder,
                     started: Instant::now(),
+                    started_via_hotkey,
                     target,
                     committed_samples: 0,
                     committed_text: String::new(),
@@ -1151,6 +1196,7 @@ impl Controller {
             self.supervisor.progress,
             self.downloading_model.clone(),
             self.recording.is_some(),
+            self.mic_test.is_some(),
             self.last_transcript.clone(),
             self.last_raw.clone(),
             self.last_app.clone(),
@@ -1174,6 +1220,7 @@ fn build_snapshot(
     download_progress: f32,
     downloading_model: Option<String>,
     recording: bool,
+    mic_testing: bool,
     last_transcript: String,
     last_raw: String,
     last_app: String,
@@ -1207,6 +1254,7 @@ fn build_snapshot(
         download_progress,
         downloading_model,
         recording,
+        mic_testing,
         last_transcript,
         last_raw,
         last_app,

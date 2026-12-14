@@ -21,6 +21,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let app_demo = app.clone();
     let app_models = app.clone();
     let app_copy = app.clone();
+    let app_shortcut_nav = app.clone();
 
     let is_recording = snap.recording;
     let is_demo = snap.pill.demo;
@@ -118,10 +119,17 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .child(spacer())
         .child(
             row()
-                .gap(6.0)
+                .gap(8.0)
                 .items_center()
+                .px(8.0)
+                .py(4.0)
+                .radius(8.0)
+                .cursor(Cursor::Pointer)
+                .hover(move |v| v.bg(t.secondary))
+                .test_id("active-shortcut-kbd")
+                .on_click(move |_| app_shortcut_nav.page.set(Page::Settings))
                 .child(text("Shortcut").font_size(12.0).color(t.muted_foreground))
-                .child(kbd(&snap.settings.shortcut).test_id("active-shortcut-kbd")),
+                .child(crate::ui::shortcut_keycaps(&snap.settings.shortcut)),
         );
 
     // Model readiness or download progress callout

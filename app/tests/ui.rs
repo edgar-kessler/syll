@@ -47,6 +47,8 @@ fn test_handle(initial: Snapshot) -> (AppHandle, mpsc::Receiver<syll_app::state:
         snapshot: Signal::new(initial),
         page: Signal::new(Page::Dictate),
         pill_window: Signal::new(None),
+        capturing_shortcut: Signal::new(false),
+        shortcut_error: Signal::new(None),
     };
     (handle, rx)
 }
@@ -168,5 +170,40 @@ fn onboarding_flow_steps_and_skip_work() {
         }
     }
     assert!(finished, "expected FinishOnboarding action");
+    app.assert_no_errors();
+}
+
+#[test]
+fn settings_shortcut_recorder_and_mic_test_work() {
+    let (handle, rx) = test_handle(demo_snapshot());
+    let h = handle.clone();
+    let mut app = TestApp::new(move |_cx| ui::root_view(h.clone(), false))
+        .title("Syll")
+        .size(980.0, 680.0)
+        .dark();
+
+    app.settle();
+    app.click("#nav-settings");
+    app.settle();
+    app.assert_visible("#btn-shortcut-change");
+    app.assert_visible("#segmented-recording-style");
+    app.assert_visible("#btn-mic-test");
+
+    app.click("#btn-shortcut-change");
+    app.settle();
+    app.assert_visible("#shortcut-capture-pill");
+    app.click("#btn-shortcut-cancel");
+    app.settle();
+    app.assert_visible("#btn-shortcut-change");
+
+    app.click("#btn-mic-test");
+    app.settle();
+    let mut saw_mic_test = false;
+    while let Ok(act) = rx.try_recv() {
+        if matches!(act, syll_app::state::Action::TestMicrophone(true)) {
+            saw_mic_test = true;
+        }
+    }
+    assert!(saw_mic_test, "expected TestMicrophone(true) action");
     app.assert_no_errors();
 }

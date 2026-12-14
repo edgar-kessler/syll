@@ -29,6 +29,8 @@ pub fn init_handle(demo_mode: bool, initial_page: Page) -> AppHandle {
         snapshot: Signal::new(initial_snap),
         page: Signal::new(initial_page),
         pill_window: Signal::new(None),
+        capturing_shortcut: Signal::new(false),
+        shortcut_error: Signal::new(None),
     }
 }
 

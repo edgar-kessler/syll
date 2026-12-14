@@ -86,6 +86,7 @@ pub struct Snapshot {
     pub download_progress: f32,
     pub downloading_model: Option<String>,
     pub recording: bool,
+    pub mic_testing: bool,
     pub last_transcript: String,
     pub last_raw: String,
     pub last_app: String,
@@ -121,6 +122,7 @@ impl Default for Snapshot {
             download_progress: -1.0,
             downloading_model: None,
             recording: false,
+            mic_testing: false,
             last_transcript: String::new(),
             last_raw: String::new(),
             last_app: String::new(),
@@ -142,9 +144,13 @@ impl Default for Snapshot {
 /// Actions sent from the Velt UI / tray / global shortcut to the controller thread.
 pub enum Action {
     ToggleDictation,
+    /// Global hotkey was pressed: toggles in Toggle mode, starts hold-to-talk in Hold mode.
+    HotkeyTriggered,
     StartDictation,
     StopDictation,
     CancelDictation,
+    /// Live microphone level test inside Settings.
+    TestMicrophone(bool),
     /// Runs an interactive live-transcription preview in the pill (so users can see the
     /// streaming crimson pill immediately, even before downloading a voice model).
     StartDemoPill,
@@ -189,6 +195,8 @@ pub struct AppHandle {
     pub snapshot: Signal<Snapshot>,
     pub page: Signal<Page>,
     pub pill_window: Signal<Option<WindowHandle>>,
+    pub capturing_shortcut: Signal<bool>,
+    pub shortcut_error: Signal<Option<String>>,
 }
 
 impl AppHandle {

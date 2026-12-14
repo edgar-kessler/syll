@@ -1,18 +1,11 @@
-//! Settings page: global shortcut, microphone, language, pill position & overlay,
-//! audio cues, clipboard restoration, theme, and launch at login.
+//! Settings page: interactive shortcut recorder, Hold/Toggle recording style,
+//! live microphone test meter, GPU & idle controls, pill behavior, and privacy defaults.
 use crate::{
     state::{Action, AppHandle, Snapshot},
-    ui::setting_row,
+    ui::{setting_row, shortcut_keycaps},
 };
+use std::sync::atomic::Ordering;
 use velt::prelude::*;
-
-const SHORTCUT_CHOICES: &[&str] = &[
-    "Alt+Space",
-    "CmdOrCtrl+Shift+Space",
-    "CmdOrCtrl+Alt+Space",
-    "Alt+D",
-    "F9",
-];
 
 const LANGUAGES: &[(&str, &str)] = &[
     ("auto", "Auto-detect"),
@@ -25,18 +18,189 @@ const LANGUAGES: &[(&str, &str)] = &[
     ("pt", "Português"),
 ];
 
+const IDLE_CHOICES: &[(u64, &str)] = &[
+    (0, "Always"),
+    (5, "5 min"),
+    (15, "15 min"),
+    (30, "30 min"),
+];
+
+/// Begins live keyboard shortcut capture: temporarily unregisters the existing global hotkey so
+/// pressing it won't fire dictation while the user chooses a new one.
+pub fn start_shortcut_capture(app: &AppHandle) {
+    let current = app.snapshot.with(|s| s.settings.shortcut.clone());
+    let _ = os::remove_global_shortcut(&current);
+    app.shortcut_error.set(None);
+    app.capturing_shortcut.set(true);
+}
+
+/// Cancels live keyboard shortcut capture and re-registers the saved global shortcut.
+pub fn cancel_shortcut_capture(app: &AppHandle) {
+    app.capturing_shortcut.set(false);
+    let current = app.snapshot.with(|s| s.settings.shortcut.clone());
+    register_hotkey(app, &current);
+}
+
+/// Consumes key presses while `app.capturing_shortcut` is active.
+/// Returns `true` when the key event was handled by shortcut capture.
+pub fn handle_shortcut_capture_key(app: &AppHandle, ev: &KeyEvent) -> bool {
+    if !app.capturing_shortcut.get() {
+        return false;
+    }
+    if ev.repeat {
+        return true;
+    }
+
+    let no_mods = !ev.modifiers.ctrl && !ev.modifiers.alt && !ev.modifiers.shift && !ev.modifiers.cmd;
+    if ev.key == Key::Escape && no_mods {
+        app.shortcut_error.set(None);
+        cancel_shortcut_capture(app);
+        return true;
+    }
+
+    let Some(accel) = key_event_to_accelerator(ev) else {
+        app.shortcut_error.set(Some(
+            "Press a modifier + key (e.g. Option+Space, Cmd+Shift+D) or a Function key (F1–F24)."
+                .into(),
+        ));
+        return true;
+    };
+
+    let prev = app.snapshot.with(|s| s.settings.shortcut.clone());
+    match register_hotkey_result(app, &accel) {
+        Ok(()) => {
+            app.shortcut_error.set(None);
+            app.capturing_shortcut.set(false);
+            app.send(Action::SetShortcut(accel));
+        }
+        Err(err) => {
+            // Restore the previous working shortcut so dictation keeps working.
+            register_hotkey(app, &prev);
+            app.shortcut_error.set(Some(format!(
+                "Could not register {accel}: {err}"
+            )));
+            app.capturing_shortcut.set(false);
+        }
+    }
+    true
+}
+
+fn register_hotkey(app: &AppHandle, accel: &str) {
+    let _ = register_hotkey_result(app, accel);
+}
+
+fn register_hotkey_result(app: &AppHandle, accel: &str) -> Result<(), String> {
+    let app_cb = app.clone();
+    os::global_shortcut(accel, move || {
+        app_cb.send(Action::HotkeyTriggered);
+    })
+}
+
+/// Converts a Velt `KeyEvent` into a canonical global-hotkey accelerator string
+/// (e.g. `"Alt+Space"`, `"Cmd+Shift+D"`, `"F9"`). Bare non-function keys without modifiers
+/// return `None` so users cannot accidentally hijack normal typing system-wide.
+pub fn key_event_to_accelerator(ev: &KeyEvent) -> Option<String> {
+    let key_token = match &ev.key {
+        Key::Space => "Space".to_string(),
+        Key::Enter => "Enter".to_string(),
+        Key::Tab => "Tab".to_string(),
+        Key::Backspace => "Backspace".to_string(),
+        Key::Delete => "Delete".to_string(),
+        Key::Up => "Up".to_string(),
+        Key::Down => "Down".to_string(),
+        Key::Left => "Left".to_string(),
+        Key::Right => "Right".to_string(),
+        Key::Home => "Home".to_string(),
+        Key::End => "End".to_string(),
+        Key::PageUp => "PageUp".to_string(),
+        Key::PageDown => "PageDown".to_string(),
+        Key::F(n) if (1..=24).contains(n) => format!("F{n}"),
+        Key::Char(s) => normalize_char_key(s)?,
+        Key::Escape | Key::Other | Key::F(_) => return None,
+    };
+
+    let is_function_key = matches!(ev.key, Key::F(_));
+    let has_modifier =
+        ev.modifiers.ctrl || ev.modifiers.alt || ev.modifiers.shift || ev.modifiers.cmd;
+    if !is_function_key && !has_modifier {
+        return None;
+    }
+
+    let mut parts: Vec<&str> = Vec::with_capacity(5);
+    if ev.modifiers.ctrl {
+        parts.push("Ctrl");
+    }
+    if ev.modifiers.alt {
+        parts.push("Alt");
+    }
+    if ev.modifiers.shift {
+        parts.push("Shift");
+    }
+    if ev.modifiers.cmd {
+        parts.push("Cmd");
+    }
+    parts.push(&key_token);
+    Some(parts.join("+"))
+}
+
+/// Maps `Key::Char` to a canonical uppercase ASCII key (`A`–`Z`, `0`–`9`), including common macOS
+/// Option-key dead/composed characters (e.g. `Option+D` producing `∂` → `"D"`).
+fn normalize_char_key(raw: &str) -> Option<String> {
+    let mut chars = raw.chars();
+    let ch = chars.next()?;
+    if chars.next().is_some() {
+        return None;
+    }
+    if ch == ' ' {
+        return Some("Space".into());
+    }
+    if ch.is_ascii_alphanumeric() {
+        return Some(ch.to_ascii_uppercase().to_string());
+    }
+    // Common macOS US/DE Option+Letter outputs when Alt/Option is held.
+    let mapped = match ch {
+        'å' | 'Å' => 'A',
+        '∫' | 'ı' => 'B',
+        'ç' | 'Ç' => 'C',
+        '∂' | 'Î' => 'D',
+        '´' | '€' => 'E',
+        'ƒ' | 'Ï' => 'F',
+        '©' | '˝' => 'G',
+        '˙' | 'Ó' => 'H',
+        'ˆ' | '⁄' => 'I',
+        '∆' | 'Ô' => 'J',
+        '˚' | '' => 'K',
+        '¬' | 'Ò' => 'L',
+        'µ' | 'Â' => 'M',
+        '˜' => 'N',
+        'ø' | 'Ø' => 'O',
+        'π' | '∏' => 'P',
+        'œ' | 'Œ' | '«' => 'Q',
+        '®' | '‰' => 'R',
+        'ß' | 'Í' | '‚' => 'S',
+        '†' | 'ˇ' => 'T',
+        '¨' => 'U',
+        '√' | '◊' => 'V',
+        '∑' | '„' => 'W',
+        '≈' | '˛' => 'X',
+        '¥' | 'Á' => 'Y',
+        'Ω' | '¸' => 'Z',
+        _ => return None,
+    };
+    Some(mapped.to_string())
+}
+
 pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let t = theme();
     let s = &snap.settings;
+    let capturing = app.capturing_shortcut.get();
+    let sc_error = app.shortcut_error.get();
 
-    // Shortcut select
-    let sc_idx = SHORTCUT_CHOICES
-        .iter()
-        .position(|&x| x.eq_ignore_ascii_case(&s.shortcut))
-        .unwrap_or(0);
-    let sc_sig = use_state(|| sc_idx);
-    if sc_sig.get() != sc_idx {
-        sc_sig.set(sc_idx);
+    // Recording style segmented: 0 = Hold, 1 = Toggle
+    let style_idx = if s.toggle { 1 } else { 0 };
+    let style_sig = use_state(|| style_idx);
+    if style_sig.get() != style_idx {
+        style_sig.set(style_idx);
     }
 
     // Language select
@@ -49,6 +213,17 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         lang_sig.set(lang_idx);
     }
     let lang_labels: Vec<&str> = LANGUAGES.iter().map(|(_, name)| *name).collect();
+
+    // Keep model loaded segmented
+    let idle_idx = IDLE_CHOICES
+        .iter()
+        .position(|(mins, _)| *mins == s.idle_minutes)
+        .unwrap_or(1);
+    let idle_sig = use_state(|| idle_idx);
+    if idle_sig.get() != idle_idx {
+        idle_sig.set(idle_idx);
+    }
+    let idle_labels: Vec<&str> = IDLE_CHOICES.iter().map(|(_, lbl)| *lbl).collect();
 
     // Microphone select
     let mut mic_options: Vec<String> = vec!["System default".into()];
@@ -75,6 +250,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     }
 
     // Booleans
+    let gpu_sig = synced_bool(s.gpu);
     let live_sig = synced_bool(s.live_preview);
     let overlay_sig = synced_bool(s.overlay);
     let paste_sig = synced_bool(s.paste);
@@ -84,11 +260,16 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let learn_sig = synced_bool(s.learn);
     let autostart_sig = synced_bool(os::autostart_enabled());
 
-    let app_sc = app.clone();
+    let app_sc_start = app.clone();
+    let app_sc_cancel = app.clone();
+    let app_style = app.clone();
     let app_lang = app.clone();
     let app_mic = app.clone();
+    let app_mic_test = app.clone();
     let app_mic_refresh = app.clone();
     let mic_options_cb = mic_options.clone();
+    let app_gpu = app.clone();
+    let app_idle = app.clone();
     let app_pos = app.clone();
     let app_live = app.clone();
     let app_overlay = app.clone();
@@ -100,48 +281,139 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
     let app_auto = app.clone();
     let data_dir = snap.data_root.clone();
 
-    let dictation_card = col()
+    // Vorto-style interactive shortcut recorder control
+    let shortcut_control: Element = if capturing {
+        row()
+            .gap(8.0)
+            .items_center()
+            .child(
+                row()
+                    .px(12.0)
+                    .py(6.0)
+                    .gap(8.0)
+                    .rounded_full()
+                    .bg(Color::rgba(0.882, 0.114, 0.282, 0.14))
+                    .border(1.2, Color::rgba(0.957, 0.247, 0.369, 0.78))
+                    .items_center()
+                    .test_id("shortcut-capture-pill")
+                    .child(
+                        div()
+                            .size(7.0, 7.0)
+                            .rounded_full()
+                            .bg(Color::rgb(0.957, 0.247, 0.369))
+                            .pulse(),
+                    )
+                    .child(
+                        text("Press keys… (Esc to cancel)")
+                            .font_size(12.5)
+                            .weight(500)
+                            .color(t.foreground),
+                    ),
+            )
+            .child(
+                button_ghost("Cancel")
+                    .px(10.0)
+                    .py(4.0)
+                    .font_size(12.0)
+                    .test_id("btn-shortcut-cancel")
+                    .on_click(move |_| cancel_shortcut_capture(&app_sc_cancel)),
+            )
+    } else {
+        row()
+            .gap(10.0)
+            .items_center()
+            .child(shortcut_keycaps(&s.shortcut))
+            .child(
+                button("Change")
+                    .px(11.0)
+                    .py(4.0)
+                    .font_size(12.0)
+                    .test_id("btn-shortcut-change")
+                    .on_click(move |_| start_shortcut_capture(&app_sc_start)),
+            )
+    };
+
+    let shortcut_desc = if let Some(err) = sc_error {
+        err
+    } else if capturing {
+        "Press any modifier + key (e.g. Option+Space, Cmd+Shift+D) or F1–F24.".into()
+    } else {
+        "Trigger dictation from any application. Click Change to record your own key.".into()
+    };
+
+    // Live microphone test meter bar (animated at 60 FPS while Testing)
+    let mic_testing = snap.mic_testing;
+    let mic_level_arc = app.audio_level.clone();
+    let mic_meter: Option<Element> = mic_testing.then(|| {
+        let lvl = mic_level_arc.clone();
+        let track_bg = t.secondary;
+        row()
+            .gap(8.0)
+            .items_center()
+            .pt(4.0)
+            .child(
+                canvas(move |c| {
+                    let level = f32::from_bits(lvl.load(Ordering::Relaxed)).clamp(0.0, 1.0);
+                    let r = Rect::new(0.0, 0.0, c.width(), c.height());
+                    let rad = c.height() * 0.5;
+                    c.fill(r, rad, track_bg);
+                    let fill_w = (c.width() * level).max(if level > 0.01 { c.height() } else { 0.0 });
+                    if fill_w > 0.5 {
+                        c.fill(
+                            Rect::new(0.0, 0.0, fill_w, c.height()),
+                            rad,
+                            Color::rgb(0.133, 0.773, 0.369),
+                        );
+                    }
+                    c.request_frame();
+                })
+                .w(190.0)
+                .h(6.0),
+            )
+            .child(
+                text("Speak now…")
+                    .font_size(11.5)
+                    .color(t.muted_foreground),
+            )
+    });
+
+    let mic_row = row()
         .w_full()
-        .px(18.0)
-        .py(4.0)
-        .radius(10.0)
-        .bg(t.card)
-        .hairline(t.border)
-        .child(setting_row(
-            "Global shortcut",
-            "Trigger dictation from any application.",
-            select(SHORTCUT_CHOICES, sc_sig)
-                .w(210.0)
-                .test_id("select-shortcut")
-                .on_change(move |_| {
-                    let chosen = SHORTCUT_CHOICES[sc_sig.get()];
-                    let _ = os::global_shortcut(chosen, {
-                        let a = app_sc.clone();
-                        move || a.send(Action::ToggleDictation)
-                    });
-                    app_sc.send(Action::SetShortcut(chosen.into()));
-                }),
-        ))
-        .child(setting_row(
-            "Language",
-            "Parakeet Ultra and Whisper detect the language automatically.",
-            select(&lang_labels, lang_sig)
-                .w(180.0)
-                .test_id("select-language")
-                .on_change(move |_| {
-                    let code = LANGUAGES[lang_sig.get()].0.to_string();
-                    app_lang.update_settings(|cfg| cfg.language = code);
-                }),
-        ))
-        .child(setting_row(
-            "Microphone",
-            "Audio is resampled to 16 kHz mono locally and never uploaded.",
+        .py(12.0)
+        .gap(16.0)
+        .items_center()
+        .border_b(HAIRLINE, t.border)
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(text("Microphone").font_size(13.5).weight(500))
+                .child(
+                    text("Audio is resampled to 16 kHz mono locally and never uploaded.")
+                        .font_size(12.0)
+                        .color(t.muted_foreground),
+                )
+                .child_opt(mic_meter),
+        )
+        .child(
             row()
                 .gap(8.0)
                 .items_center()
                 .child(
+                    if mic_testing {
+                        button_primary("Stop")
+                    } else {
+                        button("Test")
+                    }
+                    .px(10.0)
+                    .py(4.0)
+                    .font_size(12.0)
+                    .test_id("btn-mic-test")
+                    .on_click(move |_| app_mic_test.send(Action::TestMicrophone(!mic_testing))),
+                )
+                .child(
                     select(&mic_refs, mic_sig)
-                        .w(220.0)
+                        .w(210.0)
                         .test_id("select-microphone")
                         .on_change(move |_| {
                             let idx = mic_sig.get();
@@ -155,9 +427,76 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                 )
                 .child(
                     button_ghost("Refresh")
-                        .px(10.0).py(4.0).font_size(12.0)
+                        .px(8.0)
+                        .py(4.0)
+                        .font_size(12.0)
                         .on_click(move |_| app_mic_refresh.send(Action::RefreshMicrophones)),
                 ),
+        );
+
+    let style_desc = if s.toggle {
+        "Press once to start listening, press again to stop and insert."
+    } else {
+        "Hold your shortcut while you speak; release to stop and insert."
+    };
+
+    let dictation_card = col()
+        .w_full()
+        .px(18.0)
+        .py(4.0)
+        .radius(10.0)
+        .bg(t.card)
+        .hairline(t.border)
+        .child(setting_row(
+            "Dictation shortcut",
+            &shortcut_desc,
+            shortcut_control,
+        ))
+        .child(setting_row(
+            "Recording style",
+            style_desc,
+            segmented(&["Hold", "Toggle"], style_sig)
+                .test_id("segmented-recording-style")
+                .on_change(move |_| {
+                    let is_toggle = style_sig.get() == 1;
+                    app_style.update_settings(|cfg| cfg.toggle = is_toggle);
+                }),
+        ))
+        .child(setting_row(
+            "Language",
+            "Parakeet Ultra and Whisper detect the language automatically.",
+            select(&lang_labels, lang_sig)
+                .w(180.0)
+                .test_id("select-language")
+                .on_change(move |_| {
+                    let code = LANGUAGES[lang_sig.get()].0.to_string();
+                    app_lang.update_settings(|cfg| cfg.language = code);
+                }),
+        ))
+        .child(mic_row)
+        .child(setting_row(
+            if cfg!(target_os = "macos") {
+                "Use Apple Silicon Metal GPU"
+            } else {
+                "Use graphics card"
+            },
+            "Accelerates Whisper models on GPU. Parakeet runs fast on CPU/ONNX.",
+            switch(gpu_sig)
+                .test_id("switch-gpu")
+                .on_change(move |_| {
+                    let v = gpu_sig.get();
+                    app_gpu.update_settings(|cfg| cfg.gpu = v);
+                }),
+        ))
+        .child(setting_row(
+            "Keep model loaded",
+            "Unload the local voice model after inactivity to save memory.",
+            segmented(&idle_labels, idle_sig)
+                .test_id("segmented-idle-minutes")
+                .on_change(move |_| {
+                    let mins = IDLE_CHOICES[idle_sig.get()].0;
+                    app_idle.update_settings(|cfg| cfg.idle_minutes = mins);
+                }),
         ));
 
     let pill_card = col()
@@ -283,7 +622,9 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
             "Data folder",
             &snap.data_root,
             button("Open folder")
-                .px(10.0).py(4.0).font_size(12.0)
+                .px(10.0)
+                .py(4.0)
+                .font_size(12.0)
                 .on_click(move |_| os::open_path(&data_dir)),
         ));
 
@@ -295,21 +636,88 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                 .gap(4.0)
                 .child(text("Settings").font_size(26.0).weight(650).tracking(-0.025))
                 .child(
-                    text("Tune shortcuts, microphone, pill behavior, and privacy defaults.")
+                    text("Record your own shortcut, tune recording style, microphone, pill behavior, and privacy defaults.")
                         .font_size(13.5)
                         .color(t.muted_foreground),
                 ),
         )
-        .child(dictation_card)
-        .child(pill_card)
-        .child(behavior_card)
-        .child(app_card)
+        .child(section("Dictation & Audio", dictation_card))
+        .child(section("Live Dictation Pill", pill_card))
+        .child(section("Delivery & Privacy", behavior_card))
+        .child(section("Application", app_card))
 }
 
-fn synced_bool(current: bool) -> Signal<bool> {
-    let sig = use_state(|| current);
-    if sig.get() != current {
-        sig.set(current);
+fn section(title: &str, card: Element) -> Element {
+    col()
+        .w_full()
+        .gap(8.0)
+        .child(
+            text(title)
+                .font_size(12.0)
+                .weight(600)
+                .color(theme().muted_foreground),
+        )
+        .child(card)
+}
+
+fn synced_bool(value: bool) -> Signal<bool> {
+    let sig = use_state(|| value);
+    if sig.get() != value {
+        sig.set(value);
     }
     sig
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key_ev(key: Key, modifiers: Modifiers) -> KeyEvent {
+        KeyEvent {
+            key,
+            text: None,
+            modifiers,
+            repeat: false,
+        }
+    }
+
+    #[test]
+    fn converts_modifier_and_function_key_shortcuts() {
+        let alt_space = key_ev(
+            Key::Space,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(key_event_to_accelerator(&alt_space).as_deref(), Some("Alt+Space"));
+
+        let cmd_shift_d = key_ev(
+            Key::Char("d".into()),
+            Modifiers {
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            key_event_to_accelerator(&cmd_shift_d).as_deref(),
+            Some("Shift+Cmd+D")
+        );
+
+        let mac_opt_d = key_ev(
+            Key::Char("∂".into()),
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(key_event_to_accelerator(&mac_opt_d).as_deref(), Some("Alt+D"));
+
+        let f9 = key_ev(Key::F(9), Modifiers::default());
+        assert_eq!(key_event_to_accelerator(&f9).as_deref(), Some("F9"));
+
+        let bare_letter = key_ev(Key::Char("a".into()), Modifiers::default());
+        assert_eq!(key_event_to_accelerator(&bare_letter), None);
+    }
 }

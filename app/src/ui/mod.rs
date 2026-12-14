@@ -37,6 +37,49 @@ pub fn brand_mark(size: f32) -> Element {
     .size(size, size)
 }
 
+/// Renders a shortcut string like `"Alt+Space"` or `"Cmd+Shift+D"` as tactile keycap badges,
+/// matching the OS convention (e.g. `⌥ Option` / `⌘ Cmd` on macOS, `Alt` / `Ctrl` on Windows).
+pub fn shortcut_keycaps(shortcut: &str) -> Element {
+    let mut keys_row = row().gap(4.0).items_center();
+    let parts: Vec<&str> = shortcut
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    for (i, part) in parts.iter().enumerate() {
+        if i > 0 {
+            keys_row = keys_row.child(
+                text("+")
+                    .font_size(11.0)
+                    .color(theme().muted_foreground),
+            );
+        }
+        keys_row = keys_row.child(kbd(&format_keycap_label(part)));
+    }
+    keys_row
+}
+
+fn format_keycap_label(token: &str) -> String {
+    let mac = cfg!(target_os = "macos");
+    match token.to_ascii_lowercase().as_str() {
+        "cmdorctrl" => if mac { "⌘ Cmd" } else { "Ctrl" }.into(),
+        "cmd" | "super" | "meta" | "command" => if mac { "⌘ Cmd" } else { "Win" }.into(),
+        "ctrl" | "control" => if mac { "⌃ Ctrl" } else { "Ctrl" }.into(),
+        "alt" | "option" => if mac { "⌥ Option" } else { "Alt" }.into(),
+        "shift" => if mac { "⇧ Shift" } else { "Shift" }.into(),
+        "space" => "Space".into(),
+        "enter" | "return" => if mac { "↩ Return" } else { "Enter" }.into(),
+        "backspace" => if mac { "⌫ Delete" } else { "Backspace" }.into(),
+        "delete" => "Del".into(),
+        "tab" => "Tab".into(),
+        "up" | "arrowup" => "↑".into(),
+        "down" | "arrowdown" => "↓".into(),
+        "left" | "arrowleft" => "←".into(),
+        "right" | "arrowright" => "→".into(),
+        other => other.to_uppercase(),
+    }
+}
+
 /// Root view of the Syll main window.
 pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
     app.sync_from_shared();
@@ -90,10 +133,21 @@ pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
                 ),
         );
 
+    let app_key = app.clone();
     col()
         .full()
         .bg(t.background)
         .color(t.foreground)
+        .on_key(move |ev| {
+            if settings::handle_shortcut_capture_key(&app_key, ev) {
+                return true;
+            }
+            if ev.key == Key::Escape && app_key.snapshot.with(|s| s.recording) {
+                app_key.send(Action::CancelDictation);
+                return true;
+            }
+            false
+        })
         .child(top_bar)
         .child(content)
 }
@@ -127,7 +181,17 @@ fn header_bar(
             })
             .cursor(Cursor::Pointer)
             .test_id(tid)
-            .on_click(move |_| app_c.page.set(page))
+            .on_click(move |_| {
+                if page != Page::Settings {
+                    if app_c.capturing_shortcut.get() {
+                        settings::cancel_shortcut_capture(&app_c);
+                    }
+                    if app_c.snapshot.with(|s| s.mic_testing) {
+                        app_c.send(Action::TestMicrophone(false));
+                    }
+                }
+                app_c.page.set(page);
+            })
             .child(text(label).font_size(13.0).weight(if active { 600 } else { 500 }))
             .when(show_dot, |r| {
                 r.child(

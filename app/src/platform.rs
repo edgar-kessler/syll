@@ -510,3 +510,108 @@ pub fn play_cue(cue: Cue, enabled: bool) {
         }
     });
 }
+
+/// Returns `true` if the keys belonging to `accelerator` (e.g. `"Alt+Space"`, `"Cmd+Shift+D"`,
+/// `"F9"`) are currently physically held down. Used for Hold-to-talk recording style.
+pub fn shortcut_keys_held(accelerator: &str) -> bool {
+    let parts: Vec<&str> = accelerator
+        .split('+')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return false;
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceKeyState(state_id: i32, key: u16) -> bool;
+        }
+        const COMBINED_SESSION: i32 = 1;
+        let down = |kc: u16| unsafe { CGEventSourceKeyState(COMBINED_SESSION, kc) };
+
+        parts.iter().all(|part| match part.to_ascii_lowercase().as_str() {
+            "cmd" | "super" | "meta" | "cmdorctrl" | "command" => down(55) || down(54),
+            "ctrl" | "control" => down(59) || down(62),
+            "alt" | "option" => down(58) || down(61),
+            "shift" => down(56) || down(60),
+            other => mac_keycode(other).is_some_and(down),
+        })
+    }
+
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+        let down = |vk: i32| unsafe { (GetAsyncKeyState(vk) as u16 & 0x8000) != 0 };
+
+        parts.iter().all(|part| match part.to_ascii_lowercase().as_str() {
+            "cmd" | "super" | "meta" => down(0x5B) || down(0x5C),
+            "ctrl" | "control" | "cmdorctrl" => down(0x11) || down(0xA2) || down(0xA3),
+            "alt" | "option" => down(0x12) || down(0xA4) || down(0xA5),
+            "shift" => down(0x10) || down(0xA0) || down(0xA1),
+            other => win_vk(other).is_some_and(down),
+        })
+    }
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        let _ = parts;
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn mac_keycode(key: &str) -> Option<u16> {
+    Some(match key {
+        "a" => 0, "s" => 1, "d" => 2, "f" => 3, "h" => 4, "g" => 5, "z" => 6, "x" => 7,
+        "c" => 8, "v" => 9, "b" => 11, "q" => 12, "w" => 13, "e" => 14, "r" => 15,
+        "y" => 16, "t" => 17, "1" => 18, "2" => 19, "3" => 20, "4" => 21, "6" => 22,
+        "5" => 23, "9" => 25, "7" => 26, "8" => 28, "0" => 29, "o" => 31, "u" => 32,
+        "i" => 34, "p" => 35, "enter" | "return" => 36, "l" => 37, "j" => 38, "k" => 40,
+        "n" => 45, "m" => 46, "tab" => 48, "space" => 49, "backspace" => 51,
+        "escape" | "esc" => 53, "delete" => 117, "home" => 115, "end" => 119,
+        "pageup" => 116, "pagedown" => 121, "left" | "arrowleft" => 123,
+        "right" | "arrowright" => 124, "down" | "arrowdown" => 125, "up" | "arrowup" => 126,
+        "f1" => 122, "f2" => 120, "f3" => 99, "f4" => 118, "f5" => 96, "f6" => 97,
+        "f7" => 98, "f8" => 100, "f9" => 101, "f10" => 109, "f11" => 103, "f12" => 111,
+        "f13" => 105, "f14" => 107, "f15" => 113, "f16" => 106, "f17" => 64,
+        "f18" => 79, "f19" => 80, "f20" => 90,
+        _ => return None,
+    })
+}
+
+#[cfg(windows)]
+fn win_vk(key: &str) -> Option<i32> {
+    if key.len() == 1 {
+        let b = key.as_bytes()[0].to_ascii_uppercase();
+        if b.is_ascii_alphanumeric() {
+            return Some(b as i32);
+        }
+    }
+    if let Some(rest) = key.strip_prefix('f') {
+        if let Ok(n) = rest.parse::<i32>() {
+            if (1..=24).contains(&n) {
+                return Some(0x6F + n);
+            }
+        }
+    }
+    Some(match key {
+        "space" => 0x20,
+        "enter" | "return" => 0x0D,
+        "tab" => 0x09,
+        "backspace" => 0x08,
+        "delete" => 0x2E,
+        "escape" | "esc" => 0x1B,
+        "home" => 0x24,
+        "end" => 0x23,
+        "pageup" => 0x21,
+        "pagedown" => 0x22,
+        "left" | "arrowleft" => 0x25,
+        "up" | "arrowup" => 0x26,
+        "right" | "arrowright" => 0x27,
+        "down" | "arrowdown" => 0x28,
+        _ => return None,
+    })
+}
