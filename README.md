@@ -59,7 +59,7 @@ Prebuilt binaries for **Windows (x64)** and **macOS (Apple Silicon)** are publis
 - **Windows:** Download `Syll-Windows-x64.zip`, extract, and run `syll.exe`
 - **macOS (Apple Silicon):** Download `Syll-macOS-arm64.dmg` and drag **Syll** to Applications. On first launch, right-click **Syll → Open** (the app is not notarized), then allow Microphone and Accessibility (for pasting).
 
-After that, Syll keeps itself up to date: it checks for new releases every few hours and offers *Restart to update* in the header (Settings → Application to check by hand or turn automatic updates off).
+After that, Syll keeps itself up to date: it checks for new releases every few hours and offers *Restart to update* at the top of the window (Settings → Updates to check by hand or turn automatic updates off).
 
 ## Run from source
 

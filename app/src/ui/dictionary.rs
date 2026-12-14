@@ -30,7 +30,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .w_full()
         .p(18.0)
         .gap(14.0)
-        .radius(10.0)
+        .radius(12.0)
         .bg(t.card)
         .hairline(t.border)
         .child(section_header(
@@ -100,7 +100,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .w_full()
         .p(18.0)
         .gap(14.0)
-        .radius(10.0)
+        .radius(12.0)
         .bg(t.card)
         .hairline(t.border)
         .child(section_header(
@@ -178,7 +178,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .w_full()
         .p(18.0)
         .gap(12.0)
-        .radius(10.0)
+        .radius(12.0)
         .bg(t.card)
         .hairline(t.border)
         .child(section_header(
@@ -199,7 +199,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .child(
             col()
                 .gap(4.0)
-                .child(text("Dictionary").font_size(26.0).weight(650).tracking(-0.025))
+                .child(text("Dictionary").font_size(22.0).weight(650).tracking(-0.02))
                 .child(
                     text("Teach Syll your names, technical terms, and shorthand.")
                         .font_size(13.5)

@@ -124,7 +124,25 @@ fn sync_os_hotkey(app: &AppHandle, snap: &Snapshot, allow_os_hotkey: bool) {
     }
 }
 
-/// Root view of the Syll main window.
+/// Syll's crimson, shared by the pill, status dots and update prompts.
+pub const CRIMSON: Color = Color::rgb(0.957, 0.247, 0.369);
+
+/// Width of the app sidebar and the settings sidebar.
+pub const SIDEBAR_W: f32 = 232.0;
+
+/// Height of the strip along the top of the window. On macOS the traffic lights sit in it, so
+/// the strip is exactly as tall as their title bar and everything in it shares their centre line.
+/// Windows and Linux draw a native title bar above the content; there it is a plain toolbar.
+pub fn top_band_height() -> f32 {
+    let m = window_metrics();
+    if m.controls_side == ControlsSide::Left && m.window_controls.w > 0.5 {
+        (m.window_controls.y * 2.0 + m.window_controls.h).max(30.0)
+    } else {
+        44.0
+    }
+}
+
+/// Root view of the Syll main window: sidebar on the left, the open page on the right.
 pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
     app.sync_from_shared();
     let snap = app.snapshot.get();
@@ -132,7 +150,6 @@ pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
     sync_os_hotkey(&app, &snap, allow_overlay_window);
 
     let t = theme();
-    let current_page = app.page.get();
 
     // If first-run onboarding hasn't been completed yet, show the crisp onboarding flow.
     if !snap.settings.onboarded {
@@ -142,208 +159,418 @@ pub fn root_view(app: AppHandle, allow_overlay_window: bool) -> Element {
             .child(onboarding::view(&app, &snap));
     }
 
-    let attention = snap.phase == Phase::Error || snap.phase == Phase::Setup;
+    let page = app.page.get();
+    let tab = app.settings_tab.get();
+    let in_settings = page == Page::Settings;
 
-    let top_bar = header_bar(&app, &snap, current_page, attention);
+    let sidebar = if in_settings {
+        settings::sidebar(&app, &snap, tab)
+    } else {
+        app_sidebar(&app, &snap, page)
+    };
 
-    let page_body: Element = match current_page {
+    let page_body: Element = match page {
         Page::Dictate => dictate::view(&app, &snap),
         Page::History => history::view(&app, &snap),
         Page::Stats => stats::view(&app, &snap),
         Page::Dictionary => dictionary::view(&app, &snap),
         Page::Ai => ai::view(&app, &snap),
         Page::Models => models::view(&app, &snap),
-        Page::Settings => settings::view(&app, &snap),
+        Page::Settings => settings::view(&app, &snap, tab),
     };
 
-    let banner = warning_banner(&app, &snap);
-
-    let content = scroll()
-        .grow(1.0)
-        .w_full()
-        .child(
+    // Every page and settings section opens at the top, with a short fade in.
+    let view_key = if in_settings {
+        100 + tab as usize
+    } else {
+        page as usize
+    };
+    let content = scroll().key(("content", view_key)).grow(1.0).w_full().child(
+        col().w_full().items_center().child(
             col()
                 .w_full()
-                .items_center()
+                .max_w(if in_settings { 760.0 } else { 880.0 })
+                .px(36.0)
+                .pt(10.0)
+                .pb(56.0)
+                .gap(24.0)
+                .child_opt(warning_banner(&app, &snap))
                 .child(
-                    col()
-                        .w_full()
-                        .max_w(880.0)
-                        .px(36.0)
-                        .pt(28.0)
-                        .pb(56.0)
-                        .gap(24.0)
-                        .child_opt(banner)
-                        .child(page_body),
+                    page_body
+                        .key(("page", view_key))
+                        .enter(Enter::slide(0.0, 6.0)),
                 ),
-        );
+        ),
+    );
+
+    let main = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(top_band(&app, &snap))
+        .child(content);
 
     let app_key = app.clone();
-    col()
+    row()
         .full()
         .bg(t.background)
         .color(t.foreground)
-        .on_key(move |ev| {
-            if settings::handle_shortcut_capture_key(&app_key, ev) {
-                return true;
-            }
-            if ev.key == Key::Escape && app_key.snapshot.with(|s| s.recording) {
-                app_key.send(Action::CancelDictation);
-                return true;
-            }
-            false
-        })
-        .child(top_bar)
-        .child(content)
+        .on_key(move |ev| handle_key(&app_key, ev))
+        .child(sidebar)
+        .child(main)
 }
 
-fn header_bar(
-    app: &AppHandle,
-    snap: &Snapshot,
-    current: Page,
-    attention: bool,
+fn handle_key(app: &AppHandle, ev: &KeyEvent) -> bool {
+    if settings::handle_shortcut_capture_key(app, ev) {
+        return true;
+    }
+    if ev.key == Key::Escape && app.snapshot.with(|s| s.recording) {
+        app.send(Action::CancelDictation);
+        return true;
+    }
+    // ⌘, (Ctrl+, on Windows and Linux) opens Settings, as in every desktop app.
+    let primary = if cfg!(target_os = "macos") {
+        ev.modifiers.cmd
+    } else {
+        ev.modifiers.ctrl
+    };
+    if primary && matches!(&ev.key, Key::Char(c) if c == ",") {
+        app.open_settings(app.settings_tab.get());
+        return true;
+    }
+    if ev.key == Key::Escape && app.page.get() == Page::Settings {
+        if settings::clear_search() {
+            return true;
+        }
+        leave_settings(app);
+        return true;
+    }
+    false
+}
+
+/// Opens `page`, closing Settings cleanly first when it was open.
+pub fn go_to(app: &AppHandle, page: Page) {
+    if page == Page::Settings {
+        app.open_settings(app.settings_tab.get());
+        return;
+    }
+    if app.page.get() == Page::Settings {
+        settings::on_leave(app);
+    }
+    app.page.set(page);
+}
+
+/// "Back" out of Settings, to the page it was opened from.
+pub fn leave_settings(app: &AppHandle) {
+    let back = app.back_page.get();
+    go_to(
+        app,
+        if back == Page::Settings {
+            Page::Dictate
+        } else {
+            back
+        },
+    );
+}
+
+/// The app sidebar: brand next to the traffic lights, the pages, and Settings at the bottom.
+fn app_sidebar(app: &AppHandle, snap: &Snapshot, current: Page) -> Element {
+    let attention = matches!(snap.phase, Phase::Error | Phase::Setup);
+    let item = |page: Page, ic: Icon, label: &str, tid: &str| -> Element {
+        let app_c = app.clone();
+        let dot = page == Page::Dictate && attention && current != Page::Dictate;
+        sidebar_item(ic, label, current == page, tid, move || go_to(&app_c, page)).when(
+            dot,
+            |r| r.child(div().size(6.0, 6.0).rounded_full().bg(CRIMSON)),
+        )
+    };
+
+    let body = col()
+        .w_full()
+        .px(8.0)
+        .pt(8.0)
+        .gap(18.0)
+        .child(
+            col()
+                .w_full()
+                .gap(1.0)
+                .child(item(Page::Dictate, lucide::mic(), "Dictate", "nav-dictate"))
+                .child(item(Page::History, lucide::history(), "History", "nav-history"))
+                .child(item(Page::Stats, lucide::chart_column(), "Stats", "nav-stats")),
+        )
+        .child(
+            col()
+                .w_full()
+                .gap(1.0)
+                .child(sidebar_heading("Personalize"))
+                .child(item(
+                    Page::Dictionary,
+                    lucide::book_a(),
+                    "Dictionary",
+                    "nav-dictionary",
+                ))
+                .child(item(Page::Ai, lucide::sparkles(), "AI editing", "nav-ai"))
+                .child(item(
+                    Page::Models,
+                    lucide::audio_lines(),
+                    "Voice models",
+                    "nav-models",
+                )),
+        );
+
+    let app_settings = app.clone();
+    let footer = col().w_full().px(8.0).pt(6.0).pb(10.0).gap(1.0).child(
+        sidebar_item(
+            lucide::settings(),
+            "Settings",
+            false,
+            "nav-settings",
+            move || go_to(&app_settings, Page::Settings),
+        )
+        .child(kbd(if cfg!(target_os = "macos") {
+            "⌘,"
+        } else {
+            "Ctrl+,"
+        })),
+    );
+
+    sidebar_frame(body, footer)
+}
+
+/// The sidebar shell shared by the app and Settings: brand row on top, scrolling body, footer.
+pub fn sidebar_frame(body: Element, footer: Element) -> Element {
+    let t = theme();
+    col()
+        .w(SIDEBAR_W)
+        .h_full()
+        .bg(t.sidebar)
+        .color(t.sidebar_foreground)
+        .border_r(HAIRLINE, t.sidebar_border)
+        .child(sidebar_brand())
+        .child(scroll().w_full().grow(1.0).min_h(0.0).child(body))
+        .child(footer)
+}
+
+/// "Syll" next to the traffic lights, on their centre line; drags the window like a title bar.
+fn sidebar_brand() -> Element {
+    let clearance = window_metrics().controls_clearance_left();
+    row()
+        .w_full()
+        .h(top_band_height())
+        .pl(if clearance > 0.0 { clearance } else { 16.0 })
+        .pr(12.0)
+        .gap(7.0)
+        .items_center()
+        .drag_window()
+        .child(brand_mark(15.0))
+        .child(text("Syll").font_size(13.5).weight(650).tracking(-0.01))
+}
+
+/// A sidebar entry: icon and label, highlighted while its page is open.
+pub fn sidebar_item(
+    ic: Icon,
+    label: &str,
+    active: bool,
+    tid: &str,
+    on_click: impl Fn() + 'static,
 ) -> Element {
     let t = theme();
-    let mut nav_row = row().gap(4.0).items_center();
-    for &(page, label, tid) in Page::ALL {
-        let active = current == page;
-        let show_dot = page == Page::Dictate && attention && current != Page::Dictate;
-        let app_c = app.clone();
-        let tab = row()
-            .px(10.0)
-            .py(6.0)
-            .gap(6.0)
-            .radius(6.0)
-            .items_center()
-            .bg(if active { t.secondary } else { Color::TRANSPARENT })
-            .color(if active {
-                t.foreground
-            } else {
-                t.muted_foreground
-            })
-            .hover(move |v| {
-                v.bg(t.secondary).color(t.foreground)
-            })
-            .cursor(Cursor::Pointer)
-            .test_id(tid)
-            .on_click(move |_| {
-                if page != Page::Settings {
-                    if app_c.capturing_shortcut.get()
-                        || app_c.snapshot.with(|s| s.capturing_shortcut)
-                    {
-                        settings::cancel_shortcut_capture(&app_c);
-                    }
-                    if app_c.snapshot.with(|s| s.mic_testing) {
-                        app_c.send(Action::TestMicrophone(false));
-                    }
-                }
-                app_c.page.set(page);
-            })
-            .child(text(label).font_size(13.0).weight(if active { 600 } else { 500 }))
-            .when(show_dot, |r| {
-                r.child(
-                    div()
-                        .size(6.0, 6.0)
-                        .rounded_full()
-                        .bg(Color::rgb(0.957, 0.247, 0.369)),
-                )
-            });
-        nav_row = nav_row.child(tab);
-    }
+    let fg = if active {
+        t.sidebar_accent_foreground
+    } else {
+        t.sidebar_foreground.fade(0.86)
+    };
+    let icon_fg = if active {
+        t.sidebar_accent_foreground
+    } else {
+        t.sidebar_foreground.fade(0.6)
+    };
+    let hover_bg = if active {
+        t.sidebar_accent
+    } else {
+        t.sidebar_accent.fade(0.65)
+    };
+    row()
+        .w_full()
+        .h(30.0)
+        .px(8.0)
+        .gap(9.0)
+        .items_center()
+        .radius(7.0)
+        .bg(if active {
+            t.sidebar_accent
+        } else {
+            Color::TRANSPARENT
+        })
+        .color(fg)
+        .transition(Spring::SNAPPY)
+        .hover(move |v| v.bg(hover_bg))
+        .cursor(Cursor::Pointer)
+        .role(Role::Link)
+        .aria_selected(active)
+        .test_id(tid)
+        .on_click(move |_| on_click())
+        .child(icon(ic).icon_size(15.0).color(icon_fg))
+        .child(
+            text(label)
+                .font_size(13.0)
+                .weight(if active { 560 } else { 460 })
+                .truncate()
+                .grow(1.0),
+        )
+}
 
+/// Small muted heading above a group of sidebar entries.
+pub fn sidebar_heading(label: &str) -> Element {
+    let t = theme();
+    row().w_full().h(26.0).px(8.0).items_center().child(
+        text(label)
+            .font_size(11.5)
+            .weight(500)
+            .color(t.sidebar_foreground.fade(0.5))
+            .nowrap(),
+    )
+}
+
+/// The strip above the page: drags the window and holds the update prompt, engine status and
+/// the light/dark switch, on the traffic lights' centre line.
+fn top_band(app: &AppHandle, snap: &Snapshot) -> Element {
+    row()
+        .w_full()
+        .h(top_band_height())
+        .px(12.0)
+        .gap(8.0)
+        .items_center()
+        .drag_window()
+        .child(div().grow(1.0).h_full())
+        .child_opt(update_chip(app, snap))
+        .child(status_chip(snap))
+        .child(theme_button(app))
+}
+
+fn status_chip(snap: &Snapshot) -> Element {
+    let t = theme();
     let (dot_color, status_label) = match snap.phase {
-        Phase::Ready if snap.recording => (Color::rgb(0.957, 0.247, 0.369), "Listening"),
+        Phase::Ready if snap.recording => (CRIMSON, "Listening"),
         Phase::Ready => (t.success, "Ready"),
         Phase::Starting => (t.warning, "Loading"),
         Phase::Downloading => (t.info, "Downloading"),
-        Phase::Transcribing => (Color::rgb(0.957, 0.247, 0.369), "Writing"),
+        Phase::Transcribing => (CRIMSON, "Writing"),
         Phase::Sleeping => (t.muted_foreground, "Idle"),
         Phase::Setup => (t.warning, "Setup"),
         Phase::Error => (t.destructive, "Error"),
     };
-
-    let status_chip = row()
+    let model = syll::data::model(&snap.settings.model).map_or("", |m| m.name);
+    row()
+        .h(22.0)
         .px(9.0)
-        .py(4.0)
         .gap(6.0)
         .rounded_full()
-        .bg(t.secondary)
+        .bg(t.secondary.fade(0.8))
         .items_center()
         .test_id("engine-status-pill")
+        .when(!model.is_empty(), |r| r.tooltip(model))
         .child(div().size(6.5, 6.5).rounded_full().bg(dot_color))
-        .child(text(status_label).font_size(11.5).weight(500).color(t.muted_foreground));
-
-    let update_chip = update_chip(app, snap);
-
-    let bar_h = if cfg!(target_os = "macos") { 48.0 } else { 44.0 };
-
-    row()
-        .w_full()
-        .h(bar_h)
-        .px(16.0)
-        .gap(16.0)
-        .items_center()
-        .bg(t.background)
-        .border_b(HAIRLINE, t.border)
-        .on_drag(|ev| {
-            if ev.phase == DragPhase::Start {
-                window_action(WindowAction::Drag);
-            }
-        })
-        .child(controls_spacer())
         .child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .pr(6.0)
-                .child(brand_mark(18.0))
-                .child(text("Syll").font_size(14.5).weight(650).tracking(-0.02)),
+            text(status_label)
+                .font_size(11.5)
+                .weight(500)
+                .color(t.muted_foreground)
+                .nowrap(),
         )
-        .child(nav_row)
-        .child(spacer())
-        .when(update_chip.is_some(), |r| r.child(update_chip.unwrap_or_else(div)))
-        .child(status_chip)
-        .child(theme_toggle().test_id("theme-toggle"))
 }
 
-/// "Update ready" chip in the header once a new version has been downloaded – one click
-/// restarts into it. Shows download progress while a new version is being fetched.
+/// Light/dark switch; the choice is remembered for the next launch.
+fn theme_button(app: &AppHandle) -> Element {
+    let t = theme();
+    let dark = is_dark();
+    let app_c = app.clone();
+    let (hover_bg, hover_fg) = (t.accent, t.accent_foreground);
+    row()
+        .size(26.0, 26.0)
+        .center()
+        .radius(7.0)
+        .color(t.muted_foreground)
+        .transition(Spring::SNAPPY)
+        .hover(move |v| v.bg(hover_bg).color(hover_fg))
+        .cursor(Cursor::Pointer)
+        .tooltip(if dark {
+            "Switch to light mode"
+        } else {
+            "Switch to dark mode"
+        })
+        .test_id("theme-toggle")
+        .on_click(move |_| {
+            apply_theme(
+                &app_c,
+                if dark {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                },
+            )
+        })
+        .child(
+            icon(if dark {
+                lucide::sun()
+            } else {
+                lucide::moon()
+            })
+            .icon_size(14.5),
+        )
+}
+
+/// Switches the theme now and keeps the choice in Settings for the next launch.
+pub fn apply_theme(app: &AppHandle, mode: ThemeMode) {
+    set_theme_mode(mode);
+    let name = match mode {
+        ThemeMode::Light => "light",
+        ThemeMode::Dark => "dark",
+        _ => "system",
+    };
+    if app.snapshot.with(|s| s.settings.theme != name) {
+        app.update_settings(|cfg| cfg.theme = name.into());
+    }
+}
+
+/// "Update ready" chip once a new version has been downloaded – one click restarts into it.
+/// Shows download progress while a new version is being fetched.
 fn update_chip(app: &AppHandle, snap: &Snapshot) -> Option<Element> {
     use crate::updater::UpdateStatus;
     let t = theme();
-    let crimson = Color::rgb(0.957, 0.247, 0.369);
     match snap.update.status {
         UpdateStatus::Ready => {
             let app_c = app.clone();
             Some(
                 row()
+                    .h(22.0)
                     .px(10.0)
-                    .py(4.0)
                     .gap(6.0)
                     .rounded_full()
-                    .bg(crimson.with_alpha(0.12))
-                    .hover(move |v| v.bg(crimson.with_alpha(0.2)))
+                    .bg(CRIMSON.with_alpha(0.13))
+                    .hover(move |v| v.bg(CRIMSON.with_alpha(0.22)))
                     .cursor(Cursor::Pointer)
                     .items_center()
                     .test_id("header-update-ready")
                     .on_click(move |_| app_c.send(Action::InstallUpdate))
-                    .child(icon(lucide::download()).icon_size(12.0).color(crimson))
+                    .child(icon(lucide::download()).icon_size(12.0).color(CRIMSON))
                     .child(
                         text(format!("Restart to update · v{}", snap.update.version))
                             .font_size(11.5)
                             .weight(600)
-                            .color(crimson),
+                            .color(CRIMSON)
+                            .nowrap(),
                     )
                     .enter(Enter::FADE),
             )
         }
         UpdateStatus::Downloading if snap.update.progress >= 0.0 => Some(
             row()
+                .h(22.0)
                 .px(9.0)
-                .py(4.0)
                 .gap(6.0)
                 .rounded_full()
-                .bg(t.secondary)
+                .bg(t.secondary.fade(0.8))
                 .items_center()
                 .child(icon(lucide::download()).icon_size(12.0).color(t.muted_foreground))
                 .child(
@@ -354,20 +581,23 @@ fn update_chip(app: &AppHandle, snap: &Snapshot) -> Option<Element> {
                     .font_size(11.5)
                     .weight(500)
                     .tabular()
-                    .color(t.muted_foreground),
+                    .color(t.muted_foreground)
+                    .nowrap(),
                 ),
         ),
         UpdateStatus::Installing => Some(
             row()
+                .h(22.0)
                 .px(9.0)
-                .py(4.0)
+                .items_center()
                 .rounded_full()
-                .bg(t.secondary)
+                .bg(t.secondary.fade(0.8))
                 .child(
                     text("Restarting…")
                         .font_size(11.5)
                         .weight(500)
-                        .color(t.muted_foreground),
+                        .color(t.muted_foreground)
+                        .nowrap(),
                 ),
         ),
         _ => None,
@@ -384,8 +614,8 @@ fn warning_banner(app: &AppHandle, snap: &Snapshot) -> Option<Element> {
             .px(14.0)
             .py(10.0)
             .gap(10.0)
-            .radius(8.0)
-            .bg(t.secondary)
+            .radius(10.0)
+            .bg(t.secondary.fade(0.7))
             .hairline(t.border)
             .items_center()
             .child(icon(Icon::Info).icon_size(15.0).color(t.muted_foreground))

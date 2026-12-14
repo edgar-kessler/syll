@@ -2,8 +2,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use syll_app::{
-    init_handle, parse_page,
-    state::{Action, Page},
+    init_handle, parse_page, parse_settings_tab,
+    state::{Action, Page, SettingsTab},
     theme_recipe, ui,
 };
 use velt::prelude::*;
@@ -17,13 +17,14 @@ fn main() {
         || std::env::var("SYLL_DEMO").is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let start_hidden = args.iter().any(|a| matches!(a.as_str(), "--hidden" | "--background"))
         || os::autostarted();
-    let initial_page = arg_value(&args, "--page")
-        .or_else(|| std::env::var("SYLL_PAGE").ok())
-        .map(|s| parse_page(&s))
-        .unwrap_or(Page::Dictate);
+    let page_arg = arg_value(&args, "--page").or_else(|| std::env::var("SYLL_PAGE").ok());
+    let initial_page = page_arg.as_deref().map(parse_page).unwrap_or(Page::Dictate);
 
     forget_stale_pill_position();
     let handle = init_handle(demo_mode, initial_page);
+    if let Some(tab) = page_arg.as_deref().and_then(parse_settings_tab) {
+        handle.settings_tab.set(tab);
+    }
     if args.iter().any(|a| a == "--preview-pill") {
         handle.send(Action::StartDemoPill);
     }
@@ -58,7 +59,7 @@ fn main() {
         .separator()
         .item("Check for Updates…", move || {
             h_tray_update.send(Action::CheckForUpdates);
-            h_tray_update.page.set(Page::Settings);
+            h_tray_update.open_settings(SettingsTab::Updates);
             os::show_window();
         })
         .separator()

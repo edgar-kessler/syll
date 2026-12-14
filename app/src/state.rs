@@ -28,10 +28,69 @@ impl Page {
         (Page::History, "History", "nav-history"),
         (Page::Stats, "Stats", "nav-stats"),
         (Page::Dictionary, "Dictionary", "nav-dictionary"),
-        (Page::Ai, "AI", "nav-ai"),
-        (Page::Models, "Models", "nav-models"),
+        (Page::Ai, "AI editing", "nav-ai"),
+        (Page::Models, "Voice models", "nav-models"),
         (Page::Settings, "Settings", "nav-settings"),
     ];
+}
+
+/// The sub-pages of Settings, each with its own entry in the settings sidebar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsTab {
+    General,
+    Microphone,
+    Pill,
+    Typing,
+    Appearance,
+    Updates,
+    About,
+}
+
+impl SettingsTab {
+    /// Sidebar groups, in order: heading and the pages under it.
+    pub const GROUPS: &'static [(&'static str, &'static [SettingsTab])] = &[
+        (
+            "Dictation",
+            &[SettingsTab::General, SettingsTab::Microphone, SettingsTab::Pill],
+        ),
+        ("Output", &[SettingsTab::Typing]),
+        (
+            "Syll",
+            &[SettingsTab::Appearance, SettingsTab::Updates, SettingsTab::About],
+        ),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SettingsTab::General => "General",
+            SettingsTab::Microphone => "Microphone",
+            SettingsTab::Pill => "Dictation pill",
+            SettingsTab::Typing => "Typing & privacy",
+            SettingsTab::Appearance => "Appearance",
+            SettingsTab::Updates => "Updates",
+            SettingsTab::About => "About",
+        }
+    }
+
+    /// Stable name for test ids and `--page settings/<slug>`.
+    pub fn slug(self) -> &'static str {
+        match self {
+            SettingsTab::General => "general",
+            SettingsTab::Microphone => "microphone",
+            SettingsTab::Pill => "pill",
+            SettingsTab::Typing => "typing",
+            SettingsTab::Appearance => "appearance",
+            SettingsTab::Updates => "updates",
+            SettingsTab::About => "about",
+        }
+    }
+
+    pub fn from_slug(slug: &str) -> Option<SettingsTab> {
+        Self::GROUPS
+            .iter()
+            .flat_map(|(_, tabs)| tabs.iter().copied())
+            .find(|tab| tab.slug() == slug)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -214,6 +273,10 @@ pub struct AppHandle {
     pub capturing_shortcut: Signal<bool>,
     pub registered_shortcut: Signal<Option<String>>,
     pub shortcut_error: Signal<Option<String>>,
+    /// The open Settings sub-page.
+    pub settings_tab: Signal<SettingsTab>,
+    /// Where "Back" in Settings returns to.
+    pub back_page: Signal<Page>,
 }
 
 impl AppHandle {
@@ -234,6 +297,16 @@ impl AppHandle {
             }
             self.snapshot.set(latest.clone());
         }
+    }
+
+    /// Opens Settings on `tab`, remembering the page to return to.
+    pub fn open_settings(&self, tab: SettingsTab) {
+        let current = self.page.get();
+        if current != Page::Settings {
+            self.back_page.set(current);
+        }
+        self.settings_tab.set(tab);
+        self.page.set(Page::Settings);
     }
 
     /// Mutates a copy of current settings and sends `Action::UpdateSettings`.

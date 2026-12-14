@@ -1,6 +1,9 @@
 //! Stats page: GPU-native charts of words dictated per day, speaking speed, time saved,
 //! and top target apps.
-use crate::state::{Action, AppHandle, Snapshot};
+use crate::{
+    state::{Action, AppHandle, Snapshot},
+    ui::CRIMSON,
+};
 use velt::prelude::*;
 
 pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
@@ -60,7 +63,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         col()
             .w_full()
             .p(24.0)
-            .radius(10.0)
+            .radius(12.0)
             .bg(t.card)
             .hairline(t.border)
             .child(empty_state(
@@ -69,15 +72,11 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                 "Your daily word counts and app breakdown appear here after your first dictation.",
             ))
     } else {
-        let bars: Vec<(&str, f32)> = recent_days
-            .iter()
-            .map(|(label, val)| (label.as_str(), *val))
-            .collect();
         col()
             .w_full()
             .p(20.0)
             .gap(14.0)
-            .radius(10.0)
+            .radius(12.0)
             .bg(t.card)
             .hairline(t.border)
             .child(
@@ -88,7 +87,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                     .child(spacer())
                     .child(text("Numbers only · no text stored").font_size(11.5).color(t.muted_foreground)),
             )
-            .child(bar_chart(&bars, 175.0))
+            .child(day_bars(&recent_days, 175.0))
     };
 
     // Top apps list
@@ -124,7 +123,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .w_full()
         .p(20.0)
         .gap(14.0)
-        .radius(10.0)
+        .radius(12.0)
         .bg(t.card)
         .hairline(t.border)
         .child(
@@ -154,7 +153,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .child(
             col()
                 .gap(4.0)
-                .child(text("Stats").font_size(26.0).weight(650).tracking(-0.025))
+                .child(text("Stats").font_size(22.0).weight(650).tracking(-0.02))
                 .child(
                     text("Your dictation totals, kept privately on disk.")
                         .font_size(13.5)
@@ -166,12 +165,87 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .child(apps_section)
 }
 
+/// Words per day as one series: every bar Syll crimson, the latest day brightest. Hovering a bar
+/// shows its word count in place of the date.
+fn day_bars(data: &[(String, f32)], height: f32) -> Element {
+    let t = theme();
+    let hover: Signal<Option<usize>> = use_state(|| None);
+    let current = hover.get();
+    let values: Vec<f32> = data.iter().map(|(_, v)| *v).collect();
+    let count = values.len();
+    let grid = t.border.fade(0.6);
+    let bars = canvas(move |c| {
+        if values.is_empty() {
+            return;
+        }
+        let max = values.iter().copied().fold(1.0, f32::max);
+        let slot = c.width() / values.len() as f32;
+        let bar_w = (slot * 0.56).clamp(6.0, 46.0);
+        for k in 1..=3 {
+            let y = c.height() * (k as f32 / 4.0);
+            c.line(Point::new(0.0, y), Point::new(c.width(), y), 0.75, grid);
+        }
+        for (i, v) in values.iter().enumerate() {
+            let h = (v / max * (c.height() - 6.0)).max(3.0);
+            let x = i as f32 * slot + (slot - bar_w) * 0.5;
+            let alpha = match current {
+                Some(hi) if hi == i => 1.0,
+                Some(_) => 0.3,
+                None if i + 1 == values.len() => 1.0,
+                None => 0.55,
+            };
+            c.fill(Rect::new(x, c.height() - h, bar_w, h), 5.0, CRIMSON.with_alpha(alpha));
+        }
+    })
+    .h(height)
+    .w_full()
+    .cursor(Cursor::Pointer)
+    .on_pointer_move(move |e| {
+        if count == 0 || e.rect.w <= 1.0 {
+            return;
+        }
+        let idx = ((e.local.x / e.rect.w).clamp(0.0, 0.999) * count as f32) as usize;
+        if hover.get() != Some(idx) {
+            hover.set(Some(idx));
+        }
+    })
+    .on_hover(move |on| {
+        if !on && hover.get().is_some() {
+            hover.set(None);
+        }
+    });
+
+    let labels = row()
+        .w_full()
+        .children(data.iter().enumerate().map(|(i, (day, words))| {
+            let focused = current == Some(i);
+            let label = if focused {
+                format!("{} words", format_int(*words as u32))
+            } else {
+                day.clone()
+            };
+            row().grow(1.0).justify_center().child(
+                text(label)
+                    .font_size(11.0)
+                    .weight(if focused { 600 } else { 400 })
+                    .color(if focused {
+                        t.foreground
+                    } else {
+                        t.muted_foreground
+                    })
+                    .tabular()
+                    .nowrap(),
+            )
+        }));
+    col().w_full().gap(8.0).child(bars).child(labels)
+}
+
 fn kpi_card(label: &str, value: &str, sub: &str) -> Element {
     let t = theme();
     col()
         .p(16.0)
         .gap(4.0)
-        .radius(10.0)
+        .radius(12.0)
         .bg(t.card)
         .hairline(t.border)
         .child(text(label).font_size(12.0).weight(500).color(t.muted_foreground))

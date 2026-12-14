@@ -140,7 +140,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                 .w_full()
                 .p(16.0)
                 .gap(10.0)
-                .radius(10.0)
+                .radius(12.0)
                 .bg(t.card)
                 .hairline(t.border)
                 .child(
@@ -164,7 +164,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                 .w_full()
                 .p(16.0)
                 .gap(16.0)
-                .radius(10.0)
+                .radius(12.0)
                 .bg(t.card)
                 .hairline(t.border)
                 .items_center()
@@ -244,7 +244,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
             .w_full()
             .p(20.0)
             .gap(6.0)
-            .radius(10.0)
+            .radius(12.0)
             .bg(t.card)
             .hairline(t.border)
             .child(text("Your latest dictation appears here").font_size(13.5).weight(600))
@@ -264,7 +264,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
             .w_full()
             .p(18.0)
             .gap(10.0)
-            .radius(10.0)
+            .radius(12.0)
             .bg(t.card)
             .hairline(t.border)
             .child(
@@ -306,7 +306,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .child(
             col()
                 .gap(4.0)
-                .child(text("Dictate").font_size(26.0).weight(650).tracking(-0.025))
+                .child(text("Dictate").font_size(22.0).weight(650).tracking(-0.02))
                 .child(
                     text("Speak into any app. Instant, private voice recognition running on your machine.")
                         .font_size(13.5)
@@ -325,7 +325,7 @@ fn mini_metric(label: &str, value: &str, sub: &str) -> Element {
     col()
         .p(14.0)
         .gap(4.0)
-        .radius(10.0)
+        .radius(12.0)
         .bg(t.card)
         .hairline(t.border)
         .child(text(label).font_size(11.5).weight(500).color(t.muted_foreground))

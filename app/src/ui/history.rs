@@ -160,7 +160,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
         .child(
             col()
                 .gap(4.0)
-                .child(text("History").font_size(26.0).weight(650).tracking(-0.025))
+                .child(text("History").font_size(22.0).weight(650).tracking(-0.02))
                 .child(
                     text("Correct a misheard word once and Syll learns it for next time.")
                         .font_size(13.5)

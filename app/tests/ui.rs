@@ -5,7 +5,7 @@ use std::sync::{
 };
 use syll_app::{
     pill::{self, PILL_COMPACT_W, PILL_MAX_W},
-    state::{AppHandle, Page, PillMode, PillState, Snapshot},
+    state::{AppHandle, Page, PillMode, PillState, SettingsTab, Snapshot},
     theme_recipe, ui,
 };
 use velt::prelude::*;
@@ -51,6 +51,8 @@ fn test_handle(initial: Snapshot) -> (AppHandle, mpsc::Receiver<syll_app::state:
         capturing_shortcut: Signal::new(false),
         registered_shortcut: Signal::new(None),
         shortcut_error: Signal::new(None),
+        settings_tab: Signal::new(SettingsTab::General),
+        back_page: Signal::new(Page::Dictate),
     };
     (handle, rx)
 }
@@ -105,6 +107,7 @@ fn navigates_all_seven_pages_without_errors() {
         ("#nav-ai", "AI editing"),
         ("#nav-models", "Voice models"),
         ("#nav-settings", "Settings"),
+        ("#settings-back", "Voice models"),
         ("#nav-dictate", "Dictate"),
     ] {
         app.click(tid);
@@ -115,6 +118,81 @@ fn navigates_all_seven_pages_without_errors() {
             "expected '{expected_heading}' after clicking {tid}"
         );
     }
+    // Back from Settings returns to the page it was opened from.
+    assert_eq!(handle.page.get(), Page::Dictate);
+}
+
+#[test]
+fn settings_sections_search_and_back_work() {
+    let (handle, rx) = test_handle(demo_snapshot());
+    let h = handle.clone();
+    let mut app = TestApp::new(move |_cx| ui::root_view(h.clone(), false))
+        .title("Syll")
+        .size(980.0, 680.0)
+        .dark();
+
+    app.settle();
+    app.click("#nav-history");
+    app.settle();
+    app.press("CmdOrCtrl+,");
+    app.settle();
+    assert_eq!(handle.page.get(), Page::Settings);
+    app.assert_visible("#settings-page-general");
+
+    for slug in [
+        "microphone",
+        "pill",
+        "typing",
+        "appearance",
+        "updates",
+        "about",
+        "general",
+    ] {
+        app.click(&format!("#settings-nav-{slug}"));
+        app.settle();
+        app.assert_no_errors();
+        app.assert_visible(&format!("#settings-page-{slug}"));
+    }
+
+    // Search finds a setting on another page and opens it.
+    app.fill("#settings-search", "clipboard");
+    app.settle();
+    app.assert_visible("#settings-result-0");
+    app.click("#settings-result-0");
+    app.settle();
+    app.assert_visible("#settings-page-typing");
+    app.assert_visible("#switch-restore-clipboard");
+
+    // Changing a setting sends the whole updated settings to the controller.
+    while rx.try_recv().is_ok() {}
+    app.click("#switch-append-space");
+    app.settle();
+    let mut saw_update = false;
+    while let Ok(act) = rx.try_recv() {
+        if let syll_app::state::Action::UpdateSettings(s) = act {
+            saw_update |= s.append_space;
+        }
+    }
+    assert!(saw_update, "expected UpdateSettings with append_space on");
+
+    // Theme cards switch the theme.
+    app.click("#settings-nav-appearance");
+    app.settle();
+    app.click("#theme-option-light");
+    app.settle();
+    assert_eq!(theme_mode(), ThemeMode::Light);
+
+    // Back returns to History; Escape also leaves Settings.
+    app.click("#settings-back");
+    app.settle();
+    assert_eq!(handle.page.get(), Page::History);
+    app.press("CmdOrCtrl+,");
+    app.settle();
+    app.assert_visible("#settings-page-appearance");
+    app.press("Escape");
+    app.settle();
+    assert_eq!(handle.page.get(), Page::History);
+    app.assert_no_errors();
 }
 
 #[test]
@@ -189,7 +267,6 @@ fn settings_shortcut_recorder_and_mic_test_work() {
     app.settle();
     app.assert_visible("#btn-shortcut-change");
     app.assert_visible("#segmented-recording-style");
-    app.assert_visible("#btn-mic-test");
 
     app.click("#btn-shortcut-change");
     app.settle();
@@ -198,6 +275,9 @@ fn settings_shortcut_recorder_and_mic_test_work() {
     app.settle();
     app.assert_visible("#btn-shortcut-change");
 
+    app.click("#settings-nav-microphone");
+    app.settle();
+    app.assert_visible("#btn-mic-test");
     app.click("#btn-mic-test");
     app.settle();
     let mut saw_mic_test = false;

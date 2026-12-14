@@ -1,5 +1,14 @@
 # Changelog
 
+## 2.1.1 — New Settings
+
+- **A sidebar like T3 Code.** Your pages sit on the left with icons – Dictate, History, Stats, then Dictionary, AI editing and Voice models – and Settings at the bottom (⌘, on macOS, Ctrl+, on Windows). The strip along the top lines up with the macOS window buttons.
+- **Settings, redone.** Settings has its own sidebar with search and seven sections – General, Microphone, Dictation pill, Typing & privacy, Appearance, Updates and About – each a page of clearly grouped options. *Back to app* or Esc returns to where you were.
+- **See the pill before you dictate.** The Dictation pill section shows the pill where it will appear (bottom or top), with or without live words, and can preview it on screen.
+- **New options:** add a space after each dictation, and set your typing speed for the *time saved* in Stats.
+- **Your theme is remembered.** Light, Dark or System now stays after a restart; choose it from preview cards in Appearance or with the sun/moon button.
+- **Stats:** words per day in one colour with today highlighted; hover a bar to see its word count.
+
 ## 2.1.0 — Twin Pills
 
 - **New logo – "Twin Pills".** Two slanted capsules, like two lines of text sliding in. New app icon, Dock icon, menu bar / tray icon (adapts to light and dark), header mark, favicon and website.

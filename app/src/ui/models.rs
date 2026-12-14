@@ -142,7 +142,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                     col()
                         .grow(1.0)
                         .gap(4.0)
-                        .child(text("Voice models").font_size(26.0).weight(650).tracking(-0.025))
+                        .child(text("Voice models").font_size(22.0).weight(650).tracking(-0.02))
                         .child(
                             text("12 verified on-device models — pinned to Hugging Face commits and SHA-256 checked before use.")
                                 .font_size(13.5)
@@ -159,7 +159,7 @@ pub fn view(app: &AppHandle, snap: &Snapshot) -> Element {
                 .w_full()
                 .px(18.0)
                 .py(6.0)
-                .radius(10.0)
+                .radius(12.0)
                 .bg(t.card)
                 .hairline(t.border)
                 .child(rows),
