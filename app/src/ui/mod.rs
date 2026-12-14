@@ -324,7 +324,7 @@ fn app_sidebar(app: &AppHandle, snap: &Snapshot, current: Page) -> Element {
                     "Dictionary",
                     "nav-dictionary",
                 ))
-                .child(item(Page::Ai, lucide::sparkles(), "AI editing", "nav-ai"))
+                .child(item(Page::Ai, lucide::pen_line(), "AI editing", "nav-ai"))
                 .child(item(
                     Page::Models,
                     lucide::audio_lines(),
@@ -447,8 +447,8 @@ pub fn sidebar_heading(label: &str) -> Element {
     )
 }
 
-/// The strip above the page: drags the window and holds the update prompt, engine status and
-/// the light/dark switch, on the traffic lights' centre line.
+/// The strip above the page: drags the window and holds the update prompt and the light/dark
+/// switch, on the traffic lights' centre line.
 fn top_band(app: &AppHandle, snap: &Snapshot) -> Element {
     row()
         .w_full()
@@ -459,40 +459,7 @@ fn top_band(app: &AppHandle, snap: &Snapshot) -> Element {
         .drag_window()
         .child(div().grow(1.0).h_full())
         .child_opt(update_chip(app, snap))
-        .child(status_chip(snap))
         .child(theme_button(app))
-}
-
-fn status_chip(snap: &Snapshot) -> Element {
-    let t = theme();
-    let (dot_color, status_label) = match snap.phase {
-        Phase::Ready if snap.recording => (CRIMSON, "Listening"),
-        Phase::Ready => (t.success, "Ready"),
-        Phase::Starting => (t.warning, "Loading"),
-        Phase::Downloading => (t.info, "Downloading"),
-        Phase::Transcribing => (CRIMSON, "Writing"),
-        Phase::Sleeping => (t.muted_foreground, "Idle"),
-        Phase::Setup => (t.warning, "Setup"),
-        Phase::Error => (t.destructive, "Error"),
-    };
-    let model = syll::data::model(&snap.settings.model).map_or("", |m| m.name);
-    row()
-        .h(22.0)
-        .px(9.0)
-        .gap(6.0)
-        .rounded_full()
-        .bg(t.secondary.fade(0.8))
-        .items_center()
-        .test_id("engine-status-pill")
-        .when(!model.is_empty(), |r| r.tooltip(model))
-        .child(div().size(6.5, 6.5).rounded_full().bg(dot_color))
-        .child(
-            text(status_label)
-                .font_size(11.5)
-                .weight(500)
-                .color(t.muted_foreground)
-                .nowrap(),
-        )
 }
 
 /// Light/dark switch; the choice is remembered for the next launch.
