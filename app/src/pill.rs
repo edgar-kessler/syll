@@ -201,7 +201,7 @@ pub fn pill_capsule(
             .h(h)
         }
         PillMode::Listening | PillMode::Writing => {
-            // Expanded live-transcription streaming ticker with left-edge fade mask
+            // Expanded live-transcription streaming ticker with per-word Warp-Bubble entrance
             let fade_mask = canvas(move |c| {
                 if overflowed {
                     // Left fade-out mask rounded to the exact inner capsule arc so it never bleeds
@@ -222,6 +222,40 @@ pub fn pill_capsule(
             .w(w)
             .h(h);
 
+            // Render each word with its own stable key + elastic warp-bubble Enter animation
+            // (pops in from scale 0.48 with slight upward elastic bounce & crimson bubble aura).
+            let all_words: Vec<&str> = pill.live.split_whitespace().collect();
+            let tail_words: Vec<&str> = tail_text.split_whitespace().collect();
+            let base_idx = all_words.len().saturating_sub(tail_words.len());
+            let total_tail = tail_words.len();
+
+            let mut words_row = row()
+                .gap(5.0)
+                .items_center()
+                .test_id("pill-live-text");
+
+            for (offset_i, word) in tail_words.into_iter().enumerate() {
+                let global_i = base_idx + offset_i;
+                let is_newest = offset_i + 1 == total_tail && pill.mode == PillMode::Listening;
+                let word_el = text(word)
+                    .font_size(14.0)
+                    .weight(if is_newest { 560 } else { 500 })
+                    .color(if is_newest {
+                        Color::rgb(1.0, 0.90, 0.92)
+                    } else {
+                        TEXT_CRISP
+                    })
+                    .nowrap()
+                    .key(format!("pill-w-{global_i}-{word}"))
+                    .enter(Enter {
+                        opacity: 0.0,
+                        scale: 0.48,
+                        offset: Point::new(8.0, 4.5),
+                    })
+                    .transition(Spring::BOUNCY);
+                words_row = words_row.child(word_el);
+            }
+
             let text_row = row()
                 .w(w)
                 .h(h)
@@ -234,14 +268,7 @@ pub fn pill_capsule(
                     Justify::Center
                 })
                 .clip()
-                .child(
-                    text(tail_text)
-                        .font_size(14.0)
-                        .weight(500)
-                        .color(TEXT_CRISP)
-                        .nowrap()
-                        .test_id("pill-live-text"),
-                );
+                .child(words_row);
 
             stack()
                 .w(w)
