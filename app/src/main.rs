@@ -68,8 +68,16 @@ fn main() {
         });
 
     let allow_overlay = !is_headless;
+    // `syll --quit` normally reaches the running Syll and ends there. If no Syll was running,
+    // this process became the app itself – quit right away instead of staying open.
+    let quit_on_start = args.iter().any(|a| a == "--quit");
 
-    let mut app_builder = App::new(move |_cx| ui::root_view(h_view.clone(), allow_overlay))
+    let mut app_builder = App::new(move |_cx| {
+        if quit_on_start {
+            os::quit();
+        }
+        ui::root_view(h_view.clone(), allow_overlay)
+    })
         .title("Syll")
         .app_id(syll::data::APP_ID)
         .size(980.0, 680.0)

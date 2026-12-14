@@ -51,7 +51,13 @@ fn run(args: &[&str]) -> Result<()> {
         ["version" | "--version" | "-V"] => println!("{}", env!("CARGO_PKG_VERSION")),
         ["start"] => launch(&["--hidden"])?,
         ["start", "--window"] => launch(&[])?,
-        ["stop"] => launch(&["--quit"])?,
+        ["stop"] => {
+            if running() {
+                launch(&["--quit"])?;
+            } else {
+                println!("Syll isn't running.");
+            }
+        }
         ["status"] => status(&Store::open()?),
         ["settings"] => println!(
             "{}",

@@ -118,11 +118,20 @@ jobs:
             security unlock-keychain -p "$KC_PASS" "$KC"
             security import "$RUNNER_TEMP/syll-signing.p12" -k "$KC" -P "$MACOS_SIGNING_P12_PASSWORD" -T /usr/bin/codesign
             security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PASS" "$KC" >/dev/null
+            security list-keychains -d user -s "$KC" $(security list-keychains -d user | sed 's/"//g')
             rm -f "$RUNNER_TEMP/syll-signing.p12"
-            codesign --force --deep --keychain "$KC" --sign "Syll Code Signing" dist/Syll.app
+            # The certificate is self-signed (not trusted), so look it up by its hash, not its name.
+            IDENTITY=$(security find-identity -p codesigning "$KC" | awk '/"Syll Code Signing"/ {print $2; exit}')
+            if [ -n "$IDENTITY" ] && codesign --force --deep --keychain "$KC" --sign "$IDENTITY" dist/Syll.app; then
+              echo "Signed with Syll Code Signing ($IDENTITY)"
+            else
+              echo "::warning::Stable signing identity unavailable – signing ad hoc"
+              codesign --force --deep --sign - dist/Syll.app
+            fi
           else
             codesign --force --deep --sign - dist/Syll.app
           fi
+          codesign -d -r- dist/Syll.app
           codesign --verify --deep --verbose=2 dist/Syll.app
           ditto -c -k --keepParent dist/Syll.app dist/Syll-macOS-arm64.zip
           mkdir -p dist/dmg-stage

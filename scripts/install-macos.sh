@@ -49,7 +49,9 @@ PLIST
 
 if [ -f "$KEYCHAIN" ] && [ -f "$SIGN_DIR/keychain-password" ]; then
   security unlock-keychain -p "$(cat "$SIGN_DIR/keychain-password")" "$KEYCHAIN"
-  codesign --force --deep --keychain "$KEYCHAIN" --sign "$IDENTITY" "$APP"
+  # Self-signed certificates aren't trusted, so codesign wants the hash rather than the name.
+  HASH=$(security find-identity -p codesigning "$KEYCHAIN" | awk -v id="\"$IDENTITY\"" '$0 ~ id {print $2; exit}')
+  codesign --force --deep --keychain "$KEYCHAIN" --sign "${HASH:-$IDENTITY}" "$APP"
   echo "Signed with \"$IDENTITY\"."
 else
   codesign --force --deep --sign - "$APP"
@@ -57,12 +59,12 @@ else
 fi
 codesign --verify --deep "$APP"
 
-# Quit a running copy, then swap the bundle in place.
-if pgrep -f "$DEST/Contents/MacOS/syll" >/dev/null 2>&1; then
-  "$DEST/Contents/MacOS/syll" --quit >/dev/null 2>&1 || true
+# Quit a running copy (and its engine), then swap the bundle in place.
+if pgrep -x syll >/dev/null 2>&1; then
+  pkill -x syll >/dev/null 2>&1 || true
   sleep 1
-  pkill -f "$DEST/Contents/MacOS/syll" >/dev/null 2>&1 || true
 fi
+pkill -x syll-engine >/dev/null 2>&1 || true
 rm -rf "$DEST"
 ditto "$APP" "$DEST"
 echo "Installed Syll $VERSION to $DEST"
